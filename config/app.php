@@ -1,18 +1,19 @@
 <?php
 /**
  * Konfigurasi Global Aplikasi
- * Sistem Informasi Peminjaman Alat Laboratorium RPL (RPL-INV)
+ * Peminjaman Alat STERIDA untuk SMK PGRI 2 Ponorogo
  */
 
 declare(strict_types=1);
 
 date_default_timezone_set('Asia/Jakarta');
 
-define('APP_NAME', 'RPL-INV');
-define('APP_FULL_NAME', 'Sistem Peminjaman Alat Lab RPL');
-define('APP_SUBTITLE', 'Inventaris & Sirkulasi Peralatan Laboratorium');
-define('INSTITUTION_NAME', 'SMK PGRI 2 PONOROGO');
-define('APP_VERSION', '1.1.0');
+define('APP_NAME', 'Peminjaman Alat STERIDA');
+define('APP_FULL_NAME', 'Peminjaman Alat STERIDA');
+define('APP_SUBTITLE', 'Sistem Peminjaman dan Inventaris · SMK PGRI 2 Ponorogo');
+define('INSTITUTION_NAME', 'SMK PGRI 2 Ponorogo');
+define('APP_IDENTITY_CODE', '002225022120262008');
+define('APP_VERSION', '1.1.2');
 define('MAX_PINJAM_AKTIF', 3);
 define('DENDA_PER_HARI', 2000);
 

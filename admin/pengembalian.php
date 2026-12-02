@@ -13,7 +13,7 @@ $pdo  = getDB();
 
 handleStaffCirculationPost($pdo, $user, 'admin/pengembalian.php');
 
-[$pinjamanAktif, $riwayatKembali] = fetchPengembalianData($pdo);
+[$pinjamanAktif, $riwayatKembali, $pengajuanKembali] = fetchPengembalianData($pdo);
 $petugasOptions = fetchPetugasOptions($pdo);
 
 $pageTitle    = 'Pengembalian & Denda';

@@ -1,6 +1,6 @@
 -- =============================================================================
 -- Migrasi Sistem Pelabelan Aset Dua Lapis & Unit Fisik (SMK PGRI 2 Ponorogo)
--- Database target: db_peminjaman_alat (RPL-INV)
+-- Database target: db_peminjaman_alat (Peminjaman Alat STERIDA)
 -- Kompatibel dengan MariaDB 10.4+ / MySQL 8+
 -- =============================================================================
 

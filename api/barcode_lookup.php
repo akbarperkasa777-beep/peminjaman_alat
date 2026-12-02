@@ -12,9 +12,15 @@ require_once __DIR__ . '/../includes/auth.php';
 header('Content-Type: application/json; charset=utf-8');
 
 $user = currentUser();
-if (!$user || ($user['role'] ?? '') !== 'admin') {
+if (!$user) {
     http_response_code(403);
-    echo json_encode(['found' => false, 'message' => 'Akses ditolak. Khusus Administrator.']);
+    echo json_encode(['found' => false, 'message' => 'Silakan login untuk mencari barcode.']);
+    exit;
+}
+$user = requireAuth();
+if (!in_array(($user['role'] ?? ''), ['admin', 'petugas'], true)) {
+    http_response_code(403);
+    echo json_encode(['found' => false, 'message' => 'Akses ditolak. Khusus Admin dan Petugas.']);
     exit;
 }
 

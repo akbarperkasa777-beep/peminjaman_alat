@@ -1,8 +1,6 @@
 <?php
 /**
- * Manajemen Alat & Generate Massal Unit Aset Dua Lapis (Admin Only)
- * - Lapisan 1: Model/Jenis Alat (`alat`) dengan Barcode Pabrik (`uq_alat_barcode`) & `v_inventaris_alat`
- * - Lapisan 2: Generate Unit Fisik Berurutan (`alat_unit` via `aset_counter` monotonik)
+ * Manajemen Model Alat (Admin Only)
  */
 
 declare(strict_types=1);
@@ -30,7 +28,7 @@ if (isPost()) {
             $namaAlat        = trim((string) ($_POST['nama_alat'] ?? ''));
             $stok            = (int) ($_POST['stok'] ?? 0);
             $kondisi         = (string) ($_POST['kondisi'] ?? 'baik');
-            $tingkatLabel    = (string) ($_POST['tingkat_pelabelan'] ?? 'unit');
+            $tingkatLabel    = 'unit';
             $keterangan      = trim((string) ($_POST['keterangan'] ?? ''));
 
             if ($idKategori <= 0 || $kodeAlat === '' || $namaAlat === '') {
@@ -42,10 +40,6 @@ if (isPost()) {
             if (!in_array($kondisi, ['baik', 'rusak ringan', 'rusak berat'], true)) {
                 throw new RuntimeException('Kondisi alat tidak valid.');
             }
-            if (!in_array($tingkatLabel, ['unit', 'bendera', 'boks'], true)) {
-                $tingkatLabel = 'unit';
-            }
-
             if ($kodeAsetPrefix === '') {
                 $qKat = $pdo->prepare('SELECT kode_kategori FROM kategori WHERE id_kategori = ?');
                 $qKat->execute([$idKategori]);
@@ -78,20 +72,6 @@ if (isPost()) {
 
             catatLog($pdo, $user['id_user'], 'TAMBAH ALAT', "Menambahkan model {$kodeAlat} - {$namaAlat} (prefix={$kodeAsetPrefix}, barcode={$effectiveBarcode}, stok={$stok})");
             setFlash('success', "Model alat \"{$namaAlat}\" berhasil ditambahkan (Barcode Model: {$effectiveBarcode}).");
-        } elseif ($action === 'generate_units') {
-            $created = generateBatchUnits($pdo, $_POST, (int) $user['id_user']);
-            $_SESSION['last_unit_batch_ids']   = array_column($created, 'id_unit');
-            $_SESSION['last_unit_batch_label'] = $created[0]['kode_aset'] . ' s.d. ' . $created[count($created) - 1]['kode_aset'];
-
-            setFlash(
-                'success',
-                sprintf(
-                    '%d unit fisik berhasil di-generate (%s s.d. %s). Klik tombol Cetak Stiker QR untuk mencetak label!',
-                    count($created),
-                    $created[0]['kode_aset'],
-                    $created[count($created) - 1]['kode_aset']
-                )
-            );
         } elseif ($action === 'update') {
             $idAlat          = (int) ($_POST['id_alat'] ?? 0);
             $idKategori      = (int) ($_POST['id_kategori'] ?? 0);
@@ -101,7 +81,6 @@ if (isPost()) {
             $namaAlat        = trim((string) ($_POST['nama_alat'] ?? ''));
             $stok            = (int) ($_POST['stok'] ?? 0);
             $kondisi         = (string) ($_POST['kondisi'] ?? 'baik');
-            $tingkatLabel    = (string) ($_POST['tingkat_pelabelan'] ?? 'unit');
             $keterangan      = trim((string) ($_POST['keterangan'] ?? ''));
 
             if ($idAlat <= 0 || $idKategori <= 0 || $kodeAlat === '' || $namaAlat === '') {
@@ -110,10 +89,6 @@ if (isPost()) {
             if (!in_array($kondisi, ['baik', 'rusak ringan', 'rusak berat'], true)) {
                 throw new RuntimeException('Kondisi alat tidak valid.');
             }
-            if (!in_array($tingkatLabel, ['unit', 'bendera', 'boks'], true)) {
-                $tingkatLabel = 'unit';
-            }
-
             $effectiveBarcode = $barcode !== '' ? $barcode : $kodeAlat;
             $cekBarcode = $pdo->prepare('SELECT id_alat FROM alat WHERE barcode = ? AND id_alat <> ? LIMIT 1');
             $cekBarcode->execute([$effectiveBarcode, $idAlat]);
@@ -123,7 +98,7 @@ if (isPost()) {
 
             $stmt = $pdo->prepare(
                 'UPDATE alat
-                 SET id_kategori = ?, kode_alat = ?, kode_aset_prefix = ?, barcode = ?, nama_alat = ?, stok = ?, kondisi = ?, tingkat_pelabelan = ?, keterangan = ?
+                 SET id_kategori = ?, kode_alat = ?, kode_aset_prefix = ?, barcode = ?, nama_alat = ?, stok = ?, kondisi = ?, keterangan = ?
                  WHERE id_alat = ?'
             );
             $stmt->execute([
@@ -134,7 +109,6 @@ if (isPost()) {
                 $namaAlat,
                 $stok,
                 $kondisi,
-                $tingkatLabel,
                 $keterangan !== '' ? $keterangan : null,
                 $idAlat,
             ]);
@@ -143,17 +117,54 @@ if (isPost()) {
             setFlash('success', "Data model alat \"{$namaAlat}\" berhasil diperbarui.");
         } elseif ($action === 'delete') {
             $idAlat = (int) ($_POST['id_alat'] ?? 0);
-            $q = $pdo->prepare('SELECT kode_alat, nama_alat FROM alat WHERE id_alat = ?');
-            $q->execute([$idAlat]);
-            $alatRow = $q->fetch();
-            if (!$alatRow) {
-                throw new RuntimeException('Alat tidak ditemukan.');
+            if ($idAlat <= 0) {
+                throw new RuntimeException('Model alat tidak valid.');
             }
 
-            $del = $pdo->prepare('DELETE FROM alat WHERE id_alat = ?');
-            $del->execute([$idAlat]);
+            $pdo->beginTransaction();
+            try {
+                $q = $pdo->prepare('SELECT kode_alat, nama_alat FROM alat WHERE id_alat = ? FOR UPDATE');
+                $q->execute([$idAlat]);
+                $alatRow = $q->fetch();
+                if (!$alatRow) {
+                    throw new RuntimeException('Model alat tidak ditemukan.');
+                }
 
-            catatLog($pdo, $user['id_user'], 'HAPUS ALAT', "Menghapus alat {$alatRow['kode_alat']} - {$alatRow['nama_alat']}");
+                $loanCount = $pdo->prepare('SELECT COUNT(*) FROM peminjaman WHERE id_alat = ?');
+                $loanCount->execute([$idAlat]);
+                if ((int) $loanCount->fetchColumn() > 0) {
+                    throw new RuntimeException('Model alat tidak dapat dihapus karena sudah memiliki riwayat transaksi peminjaman/pengembalian.');
+                }
+
+                $unitLoanCount = $pdo->prepare(
+                    'SELECT COUNT(*)
+                     FROM peminjaman_unit pu
+                     JOIN alat_unit au ON au.id_unit = pu.id_unit
+                     WHERE au.id_alat = ?'
+                );
+                $unitLoanCount->execute([$idAlat]);
+                if ((int) $unitLoanCount->fetchColumn() > 0) {
+                    throw new RuntimeException('Model alat tidak dapat dihapus karena unitnya sudah tertaut ke transaksi peminjaman.');
+                }
+
+                $deleteUnits = $pdo->prepare('DELETE FROM alat_unit WHERE id_alat = ?');
+                $deleteUnits->execute([$idAlat]);
+
+                $deleteAlat = $pdo->prepare('DELETE FROM alat WHERE id_alat = ?');
+                $deleteAlat->execute([$idAlat]);
+                if ($deleteAlat->rowCount() !== 1) {
+                    throw new RuntimeException('Model alat gagal dihapus karena datanya berubah atau tidak ditemukan.');
+                }
+
+                catatLog($pdo, $user['id_user'], 'HAPUS ALAT', "Menghapus alat {$alatRow['kode_alat']} - {$alatRow['nama_alat']}");
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
+            }
+
             setFlash('success', "Alat \"{$alatRow['nama_alat']}\" berhasil dihapus.");
         }
     } catch (PDOException $e) {
@@ -174,32 +185,24 @@ $ringkasan = $pdo->query(
      FROM v_inventaris_alat'
 )->fetch();
 
-$unitTotalCount = (int) $pdo->query('SELECT COUNT(*) FROM alat_unit WHERE status_unit <> "dihapus"')->fetchColumn();
-
 $alatList = $pdo->query(
-    'SELECT v.*, a.id_kategori, a.kode_aset_prefix, a.tingkat_pelabelan, a.keterangan,
-            k.kode_kategori, k.warna_strip,
-            COUNT(CASE WHEN u.status_unit <> "dihapus" THEN u.id_unit END) AS jumlah_unit_terdaftar,
-            COUNT(CASE WHEN u.status_unit = "tersedia" THEN u.id_unit END) AS jumlah_unit_tersedia
+    'SELECT v.*, a.id_kategori, a.kode_aset_prefix, a.keterangan,
+            k.kode_kategori, k.warna_strip
      FROM v_inventaris_alat v
      JOIN alat a ON v.id_alat = a.id_alat
      JOIN kategori k ON a.id_kategori = k.id_kategori
-     LEFT JOIN alat_unit u ON a.id_alat = u.id_alat
-     GROUP BY v.id_alat
      ORDER BY v.kode_alat ASC'
 )->fetchAll();
 
-$kategoriList = $pdo->query('SELECT id_kategori, nama_kategori, kode_kategori, warna_strip FROM kategori ORDER BY nama_kategori ASC')->fetchAll();
+$kategoriList   = $pdo->query('SELECT id_kategori, nama_kategori, kode_kategori, warna_strip FROM kategori ORDER BY nama_kategori ASC')->fetchAll();
+$prefixOptions  = fetchActivePrefixMap($pdo);
 $nextNumbersMap = fetchNextNumbersByPrefix($pdo);
-
-$lastUnitBatchIds   = $_SESSION['last_unit_batch_ids'] ?? [];
-$lastUnitBatchLabel = $_SESSION['last_unit_batch_label'] ?? '';
 
 $nextCodeNum   = (int) ($pdo->query('SELECT COALESCE(MAX(id_alat), 0) + 1 FROM alat')->fetchColumn());
 $suggestedCode = sprintf('ALT-%03d', $nextCodeNum);
 
-$pageTitle     = 'Inventaris Model & Generate Unit Aset';
-$pageSubtitle  = 'Lapisan 1 (Model/Jenis + Barcode Pabrik) & Generator Lapisan 2 (Unit Fisik Monotonik SMK PGRI 2 Ponorogo)';
+$pageTitle     = 'Inventaris Model Alat';
+$pageSubtitle  = 'Kelola model, stok, dan kondisi alat laboratorium';
 $activeMenu    = 'alat';
 $needQrScanner = true;
 
@@ -207,8 +210,8 @@ require __DIR__ . '/../partials/header.php';
 require __DIR__ . '/../partials/sidebar.php';
 ?>
 
-<!-- Ringkasan Dua Lapis -->
-<div class="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
+<!-- Ringkasan Model & Stok -->
+<div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
     <div class="rounded-2xl bg-white border border-slate-200/80 p-4">
         <div class="text-xs font-semibold text-slate-500 uppercase">Model / Jenis Alat</div>
         <div class="mt-1 text-2xl font-extrabold text-slate-900"><?= (int) $ringkasan['jenis'] ?></div>
@@ -225,35 +228,7 @@ require __DIR__ . '/../partials/sidebar.php';
         <div class="text-xs font-semibold text-indigo-600 uppercase">Total Aset Model</div>
         <div class="mt-1 text-2xl font-extrabold text-indigo-700"><?= (int) $ringkasan['total_aset'] ?> <span class="text-xs font-medium">unit</span></div>
     </div>
-    <div class="col-span-2 lg:col-span-1 rounded-2xl bg-gradient-to-br from-indigo-600 to-cyan-600 text-white p-4">
-        <div class="text-xs font-semibold text-indigo-100 uppercase">Unit Berlabel QR</div>
-        <div class="mt-1 flex items-baseline justify-between">
-            <span class="text-2xl font-extrabold"><?= $unitTotalCount ?></span>
-            <a href="<?= e(url('admin/unit_alat.php')) ?>" class="text-xs font-semibold underline text-white/90 hover:text-white">Daftar Unit &rarr;</a>
-        </div>
-    </div>
 </div>
-
-<!-- Banner Shortcut Cetak Stiker QR Hasil Generate Unit Terakhir -->
-<?php if (!empty($lastUnitBatchIds) && is_array($lastUnitBatchIds)): ?>
-    <div class="mb-5 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 to-cyan-50 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3">
-            <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white shrink-0">
-                <i data-lucide="qr-code" class="w-5 h-5"></i>
-            </span>
-            <div>
-                <div class="text-sm font-bold text-indigo-950">
-                    Unit Baru Siap Dicetak: <?= count($lastUnitBatchIds) ?> Stiker (<?= e($lastUnitBatchLabel) ?>)
-                </div>
-                <p class="text-xs text-indigo-700">Cetak stiker QR + kode aset SMK PGRI 2 Ponorogo sekarang (50×25 mm, 30×15 mm, atau label bendera 20×50 mm).</p>
-            </div>
-        </div>
-        <a href="<?= e(url('admin/cetak_label.php?batch_unit=1')) ?>" class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2 text-xs font-semibold text-white shadow-sm transition">
-            <i data-lucide="printer" class="w-4 h-4"></i>
-            <span>Cetak <?= count($lastUnitBatchIds) ?> Stiker Label</span>
-        </a>
-    </div>
-<?php endif; ?>
 
 <!-- Toolbar Filter & Aksi -->
 <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
@@ -284,15 +259,6 @@ require __DIR__ . '/../partials/sidebar.php';
 
         <button
             type="button"
-            onclick="openGenerateUnitsModal()"
-            class="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-3.5 py-2.5 text-sm font-semibold text-indigo-700 transition"
-        >
-            <i data-lucide="layers" class="w-4 h-4"></i>
-            <span>Generate Unit Aset</span>
-        </button>
-
-        <button
-            type="button"
             onclick="openAddAlatModal()"
             class="inline-flex items-center gap-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-4 py-2.5 text-sm font-semibold text-white shadow-md shadow-indigo-600/20 transition"
         >
@@ -310,11 +276,10 @@ require __DIR__ . '/../partials/sidebar.php';
                 <tr>
                     <th class="px-5 py-3.5 font-semibold">Kode Model &amp; Barcode Pabrik</th>
                     <th class="px-5 py-3.5 font-semibold">Nama Model Alat</th>
-                    <th class="px-5 py-3.5 font-semibold">Kategori &amp; Pelabelan</th>
+                    <th class="px-5 py-3.5 font-semibold">Kategori</th>
                     <th class="px-5 py-3.5 font-semibold">Kondisi</th>
                     <th class="px-4 py-3.5 font-semibold text-center">Tersedia</th>
                     <th class="px-4 py-3.5 font-semibold text-center">Dipinjam</th>
-                    <th class="px-4 py-3.5 font-semibold text-center">Unit Fisik (QR)</th>
                     <th class="px-5 py-3.5 font-semibold text-right">Aksi</th>
                 </tr>
             </thead>
@@ -347,7 +312,6 @@ require __DIR__ . '/../partials/sidebar.php';
                         </td>
                         <td class="px-5 py-3.5">
                             <div class="text-slate-800 font-medium"><?= e($a['nama_kategori']) ?></div>
-                            <div class="mt-0.5"><?= tingkatLabelBadge($a['tingkat_pelabelan']) ?></div>
                         </td>
                         <td class="px-5 py-3.5"><?= kondisiBadge($a['kondisi']) ?></td>
                         <td class="px-4 py-3.5 text-center">
@@ -360,26 +324,8 @@ require __DIR__ . '/../partials/sidebar.php';
                                 <?= (int) $a['sedang_dipinjam'] ?>
                             </span>
                         </td>
-                        <td class="px-4 py-3.5 text-center">
-                            <a
-                                href="<?= e(url('admin/unit_alat.php?id_alat=' . (int) $a['id_alat'])) ?>"
-                                class="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100 px-2.5 py-1 text-xs font-bold text-indigo-700 transition"
-                                title="Kelola unit berlabel QR untuk model ini"
-                            >
-                                <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
-                                <span><?= (int) $a['jumlah_unit_terdaftar'] ?> unit</span>
-                            </a>
-                        </td>
                         <td class="px-5 py-3.5 text-right whitespace-nowrap">
                             <div class="inline-flex items-center justify-end gap-1.5">
-                                <button
-                                    type="button"
-                                    onclick='openGenerateUnitsForModel(<?= (int) $a['id_alat'] ?>, <?= json_encode($prefixEff) ?>, <?= json_encode($a['tingkat_pelabelan']) ?>)'
-                                    class="rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition"
-                                    title="Generate Unit Fisik Berurutan"
-                                >
-                                    +Unit
-                                </button>
                                 <button
                                     type="button"
                                     onclick='openEditAlatModal(<?= json_encode([
@@ -391,14 +337,13 @@ require __DIR__ . '/../partials/sidebar.php';
                                         'nama_alat'         => $a['nama_alat'],
                                         'stok'              => (int) $a['stok_tersedia'],
                                         'kondisi'           => $a['kondisi'],
-                                        'tingkat_pelabelan' => $a['tingkat_pelabelan'],
                                         'keterangan'        => $a['keterangan'] ?? '',
                                     ], JSON_HEX_APOS | JSON_HEX_QUOT) ?>)'
                                     class="rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition"
                                 >
                                     Edit
                                 </button>
-                                <form method="POST" class="inline" onsubmit="return confirm('Hapus model alat <?= e($a['nama_alat']) ?>? Model yang memiliki transaksi atau unit fisik tidak bisa dihapus.');">
+                                <form method="POST" class="inline" onsubmit="return confirm('Hapus model alat <?= e($a['nama_alat']) ?>? Model dengan transaksi peminjaman/pengembalian tidak dapat dihapus. Unit tanpa transaksi akan dibersihkan.');">
                                     <?= csrfField() ?>
                                     <input type="hidden" name="action" value="delete">
                                     <input type="hidden" name="id_alat" value="<?= (int) $a['id_alat'] ?>">
@@ -411,7 +356,7 @@ require __DIR__ . '/../partials/sidebar.php';
                     </tr>
                 <?php endforeach; ?>
                 <tr data-empty-filter class="hidden">
-                    <td colspan="8" class="px-5 py-8 text-center text-sm text-slate-400">Tidak ada model alat yang cocok dengan filter.</td>
+                    <td colspan="7" class="px-5 py-8 text-center text-sm text-slate-400">Tidak ada model alat yang cocok dengan filter.</td>
                 </tr>
             </tbody>
         </table>
@@ -420,10 +365,10 @@ require __DIR__ . '/../partials/sidebar.php';
 
 <!-- Modal Tambah / Edit Model Alat (Layer 1) -->
 <div id="alatModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden my-8">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl my-8">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 id="alatModalTitle" class="text-base font-bold text-slate-900">Tambah Model Alat Baru</h3>
-            <button type="button" onclick="closeAlatModal()" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="closeAlatModal()" class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -450,20 +395,14 @@ require __DIR__ . '/../partials/sidebar.php';
                 </div>
 
                 <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">Prefix Kode Aset Unit *</label>
+                    <div class="flex items-center justify-between mb-1">
+                        <label class="block text-xs font-semibold text-slate-700">Prefix Kode Aset Unit *</label>
+                        <a href="<?= e(url('admin/prefix_aset.php')) ?>" class="text-[11px] font-semibold text-indigo-600 hover:underline">Kelola Prefix</a>
+                    </div>
                     <select name="kode_aset_prefix" id="alatPrefix" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-code focus:border-indigo-500 outline-none">
-                        <?php foreach (ASSET_CATEGORY_PREFIXES as $pfx => $desc): ?>
+                        <?php foreach ($prefixOptions as $pfx => $desc): ?>
                             <option value="<?= e($pfx) ?>"><?= e($pfx) ?> — <?= e($desc) ?></option>
                         <?php endforeach; ?>
-                    </select>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">Tingkat Pelabelan *</label>
-                    <select name="tingkat_pelabelan" id="alatTingkat" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none">
-                        <option value="unit">Per Unit (Aset Bernilai / Perangkat)</option>
-                        <option value="bendera">Label Bendera (Kabel / Adaptor)</option>
-                        <option value="boks">Boks / Massal (Habis Pakai)</option>
                     </select>
                 </div>
 
@@ -473,8 +412,8 @@ require __DIR__ . '/../partials/sidebar.php';
                         Barcode Pabrik / Model
                         <span class="font-normal text-slate-400">(Scan barcode kemasan/pabrik; kosongkan untuk otomatis mengikuti Kode Model)</span>
                     </label>
-                    <div class="flex gap-2">
-                        <div class="relative flex-1">
+                    <div class="flex flex-col gap-2 sm:flex-row">
+                        <div class="relative min-w-0 flex-1">
                             <i data-lucide="scan-barcode" class="w-4 h-4 text-indigo-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
                             <input
                                 type="text"
@@ -485,7 +424,7 @@ require __DIR__ . '/../partials/sidebar.php';
                                 class="w-full rounded-xl border border-slate-300 bg-indigo-50/30 pl-10 pr-4 py-2.5 text-sm font-mono-code focus:bg-white focus:border-indigo-500 outline-none"
                             >
                         </div>
-                        <button type="button" id="alatCameraScanBtn" class="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-700 shrink-0">
+                        <button type="button" id="alatCameraScanBtn" class="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:w-auto">
                             <i data-lucide="camera" class="w-4 h-4 text-indigo-600"></i>
                             <span>Scan Kamera</span>
                         </button>
@@ -521,8 +460,8 @@ require __DIR__ . '/../partials/sidebar.php';
             </div>
 
             <div class="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
-                <button type="button" onclick="closeAlatModal()" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-sm font-semibold text-white">Simpan Model</button>
+                <button type="button" onclick="closeAlatModal()" class="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+                <button type="submit" class="min-h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-sm font-semibold text-white">Simpan Model</button>
             </div>
         </form>
     </div>
@@ -530,7 +469,7 @@ require __DIR__ . '/../partials/sidebar.php';
 
 <!-- Modal Generate Massal Unit Aset (Layer 2 Monotonik) -->
 <div id="generateUnitsModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl overflow-hidden my-6">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl my-6">
         <div class="px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-indigo-50/80 to-cyan-50/70 flex items-center justify-between">
             <div class="flex items-center gap-3">
                 <span class="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white">
@@ -541,7 +480,7 @@ require __DIR__ . '/../partials/sidebar.php';
                     <p class="text-xs text-slate-500">Format kode aset: <code class="font-mono-code">PREFIX-0001</code> (tanpa ruang/tahun, nomor urut tidak pernah dipakai ulang)</p>
                 </div>
             </div>
-            <button type="button" onclick="window.RplInv.closeModal('generateUnitsModal')" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="window.RplInv.closeModal('generateUnitsModal')" class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -557,18 +496,18 @@ require __DIR__ . '/../partials/sidebar.php';
                         <select name="id_alat" id="genIdAlat" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none">
                             <?php foreach ($alatList as $a): ?>
                                 <?php $pfx = $a['kode_aset_prefix'] ?: ($a['kode_kategori'] ?: 'PC'); ?>
-                                <option value="<?= (int) $a['id_alat'] ?>" data-prefix="<?= e($pfx) ?>" data-tingkat="<?= e($a['tingkat_pelabelan']) ?>" data-nama="<?= e($a['nama_alat']) ?>">
+                                <option value="<?= (int) $a['id_alat'] ?>" data-prefix="<?= e($pfx) ?>" data-nama="<?= e($a['nama_alat']) ?>">
                                     [<?= e($a['kode_alat']) ?>] <?= e($a['nama_alat']) ?> (Prefix: <?= e($pfx) ?>)
                                 </option>
                             <?php endforeach; ?>
                         </select>
                     </div>
 
-                    <div class="grid grid-cols-3 gap-3">
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-1">Prefix Kategori *</label>
                             <select name="prefix" id="genPrefix" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono-code font-bold focus:border-indigo-500 outline-none">
-                                <?php foreach (ASSET_CATEGORY_PREFIXES as $pfx => $desc): ?>
+                                <?php foreach ($prefixOptions as $pfx => $desc): ?>
                                     <option value="<?= e($pfx) ?>"><?= e($pfx) ?></option>
                                 <?php endforeach; ?>
                             </select>
@@ -615,15 +554,7 @@ require __DIR__ . '/../partials/sidebar.php';
                         </label>
                     </div>
 
-                    <div class="grid grid-cols-2 gap-3">
-                        <div>
-                            <label class="block text-xs font-semibold text-slate-700 mb-1">Tingkat Pelabelan</label>
-                            <select name="tingkat_label" id="genTingkat" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 outline-none">
-                                <option value="unit">Per Unit</option>
-                                <option value="bendera">Label Bendera</option>
-                                <option value="boks">Boks / Massal</option>
-                            </select>
-                        </div>
+                    <div class="grid grid-cols-1 gap-3">
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 mb-1">Kondisi Awal</label>
                             <select name="kondisi" id="genKondisi" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 outline-none">
@@ -654,8 +585,8 @@ require __DIR__ . '/../partials/sidebar.php';
                     <div class="mb-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600" id="genCounterInfo"></div>
 
                     <div class="rounded-xl border border-slate-200 bg-slate-50/70 flex-1 overflow-hidden flex flex-col max-h-[380px]">
-                        <div class="overflow-y-auto flex-1">
-                            <table class="w-full text-xs text-left">
+                        <div class="min-w-0 flex-1 overflow-auto">
+                            <table class="min-w-[34rem] w-full text-xs text-left">
                                 <thead class="bg-slate-100 text-slate-500 sticky top-0 border-b border-slate-200">
                                     <tr>
                                         <th class="px-3 py-2 font-semibold w-10">#</th>
@@ -708,8 +639,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('alatKategori')?.addEventListener('change', (e) => {
         const opt = e.target.options[e.target.selectedIndex];
         const pfx = opt?.dataset?.prefix;
-        if (pfx && document.getElementById('alatAction').value === 'create') {
-            document.getElementById('alatPrefix').value = pfx;
+        const prefixSelect = document.getElementById('alatPrefix');
+        if (pfx && prefixSelect && document.getElementById('alatAction').value === 'create') {
+            if (Array.from(prefixSelect.options).some((o) => o.value === pfx)) {
+                prefixSelect.value = pfx;
+            }
         }
     });
 
@@ -742,7 +676,6 @@ function initGenerateUnitsPreview() {
     const mejaEl = document.getElementById('genMeja');
     const mejaAwalEl = document.getElementById('genMejaAwal');
     const mejaUrutEl = document.getElementById('genMejaUrut');
-    const tingkatSel = document.getElementById('genTingkat');
     const bodyEl = document.getElementById('genPreviewBody');
     const badgeEl = document.getElementById('genPreviewBadge');
     const infoEl = document.getElementById('genCounterInfo');
@@ -752,7 +685,6 @@ function initGenerateUnitsPreview() {
     modelSel.addEventListener('change', () => {
         const opt = modelSel.options[modelSel.selectedIndex];
         if (opt?.dataset?.prefix) prefixSel.value = opt.dataset.prefix;
-        if (opt?.dataset?.tingkat) tingkatSel.value = opt.dataset.tingkat;
         renderPreview();
     });
 
@@ -808,11 +740,10 @@ function openGenerateUnitsModal() {
     document.getElementById('genIdAlat')?.dispatchEvent(new Event('change'));
 }
 
-function openGenerateUnitsForModel(idAlat, prefix, tingkat) {
+function openGenerateUnitsForModel(idAlat, prefix) {
     const sel = document.getElementById('genIdAlat');
     sel.value = String(idAlat);
     document.getElementById('genPrefix').value = prefix || 'PC';
-    document.getElementById('genTingkat').value = tingkat || 'unit';
     window.RplInv.openModal('generateUnitsModal');
     document.getElementById('genJumlah')?.dispatchEvent(new Event('input'));
 }
@@ -826,7 +757,6 @@ function openAddAlatModal() {
     document.getElementById('alatNama').value = '';
     document.getElementById('alatStok').value = '0';
     document.getElementById('alatKondisi').value = 'baik';
-    document.getElementById('alatTingkat').value = 'unit';
     document.getElementById('alatKeterangan').value = '';
     document.getElementById('alatKategori')?.dispatchEvent(new Event('change'));
     window.RplInv.openModal('alatModal');
@@ -839,8 +769,15 @@ function openEditAlatModal(data) {
     document.getElementById('alatId').value = data.id_alat;
     document.getElementById('alatKode').value = data.kode_alat;
     document.getElementById('alatKategori').value = data.id_kategori;
-    document.getElementById('alatPrefix').value = data.kode_aset_prefix || 'PC';
-    document.getElementById('alatTingkat').value = data.tingkat_pelabelan || 'unit';
+    const prefixSel = document.getElementById('alatPrefix');
+    const targetPrefix = data.kode_aset_prefix || 'PC';
+    if (prefixSel && !Array.from(prefixSel.options).some((o) => o.value === targetPrefix)) {
+        const opt = document.createElement('option');
+        opt.value = targetPrefix;
+        opt.textContent = `${targetPrefix} — (Nonaktif / Kustom)`;
+        prefixSel.appendChild(opt);
+    }
+    if (prefixSel) prefixSel.value = targetPrefix;
     document.getElementById('alatBarcode').value = data.barcode || '';
     document.getElementById('alatNama').value = data.nama_alat;
     document.getElementById('alatStok').value = data.stok;

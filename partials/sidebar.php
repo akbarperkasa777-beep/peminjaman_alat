@@ -33,14 +33,15 @@ $menuGroups = [
     'Master Data' => [
         ['key' => 'users', 'label' => 'Manajemen Users', 'icon' => 'users', 'href' => 'admin/users.php'],
         ['key' => 'kategori', 'label' => 'Kategori & Warna', 'icon' => 'tags', 'href' => 'admin/kategori.php'],
-        ['key' => 'alat', 'label' => 'Model Alat & Generate', 'icon' => 'wrench', 'href' => 'admin/alat.php'],
-        ['key' => 'unit_alat', 'label' => 'Unit Aset Fisik', 'icon' => 'boxes', 'href' => 'admin/unit_alat.php'],
+        ['key' => 'prefix_aset', 'label' => 'Prefix Kode Aset', 'icon' => 'hash', 'href' => 'admin/prefix_aset.php'],
+        ['key' => 'alat', 'label' => 'Model Alat', 'icon' => 'wrench', 'href' => 'admin/alat.php'],
         ['key' => 'cetak_label', 'label' => 'Cetak Stiker Barcode', 'icon' => 'barcode', 'href' => 'admin/cetak_label.php'],
     ],
     'Sirkulasi & Audit' => [
         ['key' => 'peminjaman', 'label' => 'Peminjaman', 'icon' => 'clipboard-list', 'href' => 'admin/peminjaman.php', 'badge' => $pendingCount, 'badgeColor' => 'bg-amber-500 text-white'],
         ['key' => 'pengembalian', 'label' => 'Pengembalian', 'icon' => 'rotate-ccw', 'href' => 'admin/pengembalian.php', 'badge' => $activeBorrowCount, 'badgeColor' => 'bg-sky-500 text-white'],
-        ['key' => 'opname', 'label' => 'Opname Stok & Unit', 'icon' => 'clipboard-check', 'href' => 'admin/opname.php'],
+        ['key' => 'laporan', 'label' => 'Laporan', 'icon' => 'chart-no-axes-column', 'href' => 'laporan.php'],
+        ['key' => 'backup', 'label' => 'Backup & Restore', 'icon' => 'database', 'href' => 'admin/opname.php'],
         ['key' => 'log', 'label' => 'Log Aktivitas', 'icon' => 'activity', 'href' => 'admin/log_aktivitas.php'],
     ],
 ];
@@ -50,22 +51,20 @@ $menuGroups = [
 <div id="sidebarBackdrop" class="no-print fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs hidden lg:hidden" onclick="toggleMobileSidebar(false)"></div>
 
 <!-- Sidebar -->
-<aside id="appSidebar" class="no-print fixed inset-y-0 left-0 z-50 w-72 -translate-x-full lg:translate-x-0 lg:static lg:inset-auto bg-slate-950 text-slate-300 flex flex-col border-r border-slate-800/80 transition-transform duration-200 ease-out shrink-0">
+<aside id="appSidebar" class="no-print fixed inset-y-0 left-0 z-50 w-72 -translate-x-full lg:translate-x-0 lg:sticky lg:top-0 lg:h-screen lg:self-start overflow-hidden bg-slate-950 text-slate-300 flex flex-col border-r border-slate-800/80 transition-transform duration-200 ease-out shrink-0">
     <!-- Brand -->
     <div class="h-16 px-5 flex items-center justify-between border-b border-slate-800/80">
         <a href="<?= e(url('admin/index.php')) ?>" class="flex items-center gap-3">
-            <div class="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-indigo-500/25">
-                <i data-lucide="cpu" class="w-5 h-5"></i>
-            </div>
-            <div>
+            <img src="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>" alt="Logo SMK PGRI 2 Ponorogo" class="h-10 w-10 shrink-0 rounded-xl bg-white p-1 object-contain shadow-lg">
+            <div class="min-w-0">
                 <div class="text-sm font-extrabold tracking-tight text-white flex items-center gap-1.5">
                     <?= e(APP_NAME) ?>
                     <span class="rounded px-1.5 py-0.5 text-[10px] font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">ADMIN</span>
                 </div>
-                <div class="text-[11px] text-slate-400">Inventaris Lab XII RPL</div>
+                <div class="text-[11px] text-slate-400"><?= e(INSTITUTION_NAME) ?></div>
             </div>
         </a>
-        <button type="button" class="lg:hidden text-slate-400 hover:text-white p-1" onclick="toggleMobileSidebar(false)">
+        <button type="button" class="lg:hidden inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-900 hover:text-white" onclick="toggleMobileSidebar(false)" aria-label="Tutup menu">
             <i data-lucide="x" class="w-5 h-5"></i>
         </button>
     </div>
@@ -119,7 +118,7 @@ $menuGroups = [
         </div>
         <a
             href="<?= e(url('auth/logout.php')) ?>"
-            class="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-rose-600 hover:border-rose-500 text-slate-200 hover:text-white py-2 px-3 text-xs font-semibold transition"
+            class="min-h-11 w-full flex items-center justify-center gap-2 rounded-xl border border-slate-700/80 bg-slate-800/80 hover:bg-rose-600 hover:border-rose-500 text-slate-200 hover:text-white py-2 px-3 text-xs font-semibold transition"
         >
             <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
             <span>Keluar Sistem</span>
@@ -135,7 +134,7 @@ $menuGroups = [
             <button
                 type="button"
                 onclick="toggleMobileSidebar(true)"
-                class="lg:hidden inline-flex items-center justify-center h-9 w-9 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
+                class="lg:hidden inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100"
                 aria-label="Buka menu"
             >
                 <i data-lucide="menu" class="w-5 h-5"></i>
@@ -148,13 +147,17 @@ $menuGroups = [
             </div>
         </div>
 
-        <div class="flex items-center gap-3 shrink-0">
+        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
             <div class="hidden md:flex items-center gap-2 rounded-xl bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">
                 <span class="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
                 <span><?= e(formatTanggal(date('Y-m-d'))) ?></span>
             </div>
             <?= roleBadge($role) ?>
+            <a href="<?= e(url('auth/logout.php')) ?>" title="Keluar Sistem" aria-label="Keluar Sistem" class="inline-flex h-11 min-w-[2.75rem] items-center justify-center gap-2 rounded-xl bg-rose-50 px-2.5 sm:px-3 text-rose-700 ring-1 ring-rose-200 hover:bg-rose-600 hover:text-white transition">
+                <i data-lucide="log-out" class="h-4 w-4"></i>
+                <span class="hidden sm:inline text-xs font-semibold">Keluar Sistem</span>
+            </a>
         </div>
     </header>
 
-    <main class="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
+    <main class="flex-1 min-w-0 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">

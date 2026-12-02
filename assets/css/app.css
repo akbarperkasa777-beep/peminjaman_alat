@@ -1,8 +1,27 @@
-/* Custom styles untuk RPL-INV */
+/* Custom styles untuk Peminjaman Alat STERIDA */
 @layer base {
   body {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
+}
+
+.borrow-form-card,
+.catalog-card {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline: 0;
+  position: static;
+  left: auto;
+}
+
+.modal-scroll-panel {
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .font-mono-code {

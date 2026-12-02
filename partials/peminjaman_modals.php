@@ -17,10 +17,10 @@ $petugasOptions = $petugasOptions ?? [
 ?>
 <!-- Modal Setujui Peminjaman -->
 <div id="approveModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 class="text-base font-bold text-slate-900">Setujui Pengajuan Peminjaman</h3>
-            <button type="button" onclick="window.RplInv.closeModal('approveModal')" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="window.RplInv.closeModal('approveModal')" class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -46,8 +46,8 @@ $petugasOptions = $petugasOptions ?? [
             </div>
 
             <div class="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
-                <button type="button" onclick="window.RplInv.closeModal('approveModal')" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">Konfirmasi Setujui</button>
+                <button type="button" onclick="window.RplInv.closeModal('approveModal')" class="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+                <button type="submit" class="min-h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">Konfirmasi Setujui</button>
             </div>
         </form>
     </div>
@@ -55,10 +55,10 @@ $petugasOptions = $petugasOptions ?? [
 
 <!-- Modal Tolak Peminjaman -->
 <div id="rejectModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 class="text-base font-bold text-slate-900">Tolak Pengajuan Peminjaman</h3>
-            <button type="button" onclick="window.RplInv.closeModal('rejectModal')" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="window.RplInv.closeModal('rejectModal')" class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -88,8 +88,8 @@ $petugasOptions = $petugasOptions ?? [
             </div>
 
             <div class="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
-                <button type="button" onclick="window.RplInv.closeModal('rejectModal')" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-xl bg-rose-600 hover:bg-rose-700 px-5 py-2 text-sm font-semibold text-white">Konfirmasi Tolak</button>
+                <button type="button" onclick="window.RplInv.closeModal('rejectModal')" class="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+                <button type="submit" class="min-h-11 rounded-xl bg-rose-600 hover:bg-rose-700 px-5 py-2 text-sm font-semibold text-white">Konfirmasi Tolak</button>
             </div>
         </form>
     </div>
@@ -97,10 +97,10 @@ $petugasOptions = $petugasOptions ?? [
 
 <!-- Modal Proses Pengembalian -->
 <div id="returnModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 class="text-base font-bold text-slate-900">Proses Pengembalian Alat</h3>
-            <button type="button" onclick="window.RplInv.closeModal('returnModal')" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="window.RplInv.closeModal('returnModal')" class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -117,7 +117,7 @@ $petugasOptions = $petugasOptions ?? [
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                     <label for="returnTglKembali" class="block text-xs font-semibold text-slate-700 mb-1">Tanggal Kembali Aktual *</label>
-                    <input type="date" name="tgl_kembali" id="returnTglKembali" value="<?= e(date('Y-m-d')) ?>" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none">
+                    <input type="date" name="tgl_kembali" id="returnTglKembali" value="<?= e(date('Y-m-d')) ?>" max="<?= e(date('Y-m-d')) ?>" required class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none">
                 </div>
                 <div>
                     <label for="returnKondisi" class="block text-xs font-semibold text-slate-700 mb-1">Kondisi Saat Kembali *</label>
@@ -141,12 +141,12 @@ $petugasOptions = $petugasOptions ?? [
             </div>
 
             <!-- Preview Denda Otomatis dari fn_hitung_denda -->
-            <div id="returnFinePreview" class="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 flex items-center justify-between">
-                <div>
+            <div id="returnFinePreview" class="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 flex items-center justify-between gap-3">
+                <div class="min-w-0">
                     <div class="text-xs font-semibold text-slate-600">Kalkulasi Denda (<code class="font-mono-code">fn_hitung_denda</code>)</div>
                     <div id="returnLateText" class="text-xs font-medium text-emerald-700 mt-0.5">Menghitung keterlambatan...</div>
                 </div>
-                <div id="returnFineAmount" class="text-lg font-extrabold text-emerald-700">Rp 0</div>
+                <div id="returnFineAmount" class="shrink-0 text-lg font-extrabold text-emerald-700">Rp 0</div>
             </div>
 
             <div>
@@ -155,8 +155,8 @@ $petugasOptions = $petugasOptions ?? [
             </div>
 
             <div class="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
-                <button type="button" onclick="window.RplInv.closeModal('returnModal')" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">Simpan Pengembalian</button>
+                <button type="button" onclick="window.RplInv.closeModal('returnModal')" class="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+                <button type="submit" class="min-h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2 text-sm font-semibold text-white">Simpan Pengembalian</button>
             </div>
         </form>
     </div>

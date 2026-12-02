@@ -1,14 +1,34 @@
 <?php
-/**
- * Stock Opname & Verifikasi Unit Fisik (Scan QR / Kode Aset) - Admin Only
- */
-
 declare(strict_types=1);
 
+const ALLOW_EMPTY_DB_ADMIN_RECOVERY = true;
+
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/database_backup.php';
 
 $user = requireRole('admin');
-$pdo  = getDB();
+$pdo = getDB();
+
+function sendDatabaseBackupDownload(string $path, string $filename): never
+{
+    header('Content-Type: application/sql; charset=utf-8');
+    header('Content-Disposition: attachment; filename="' . $filename . '"');
+    header('Content-Length: ' . (string) filesize($path));
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, no-store, max-age=0');
+    readfile($path);
+    exit;
+}
+
+if (isset($_GET['download'])) {
+    try {
+        $filename = (string) $_GET['download'];
+        sendDatabaseBackupDownload(databaseBackupPath($filename), $filename);
+    } catch (Throwable $e) {
+        setFlash('error', $e->getMessage());
+        redirect('admin/opname.php');
+    }
+}
 
 if (isPost()) {
     if (!verifyCsrf()) {
@@ -17,461 +37,346 @@ if (isPost()) {
     }
 
     $action = (string) ($_POST['action'] ?? '');
-
     try {
-        if ($action === 'start_session') {
-            $lokasiTarget = trim((string) ($_POST['lokasi_target'] ?? ''));
-            $catatan      = trim((string) ($_POST['catatan'] ?? ''));
-            $kodeOpname   = 'OPN-' . date('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
-
-            $stmt = $pdo->prepare(
-                'INSERT INTO opname_sesi (kode_opname, id_admin, lokasi_target, catatan, status)
-                 VALUES (?, ?, ?, ?, "berjalan")'
-            );
-            $stmt->execute([
-                $kodeOpname,
-                (int) $user['id_user'],
-                $lokasiTarget !== '' ? substr($lokasiTarget, 0, 60) : null,
-                $catatan !== '' ? substr($catatan, 0, 255) : null,
-            ]);
-
-            $newOpnameId = (int) $pdo->lastInsertId();
-            catatLog($pdo, $user['id_user'], 'MULAI OPNAME', "Memulai sesi opname {$kodeOpname}" . ($lokasiTarget !== '' ? " (target: {$lokasiTarget})" : ''));
-            setFlash('success', "Sesi opname {$kodeOpname} dimulai. Silakan scan QR/kode aset unit.");
-            redirect('admin/opname.php?sesi=' . $newOpnameId);
-        } elseif ($action === 'scan_unit') {
-            $idOpname    = (int) ($_POST['id_opname'] ?? 0);
-            $rawScan     = (string) ($_POST['kode_scan'] ?? '');
-            $kodeScan    = extractAssetScanCode($rawScan);
-            $hasil       = (string) ($_POST['hasil'] ?? 'cocok');
-            $lokasiTemu  = trim((string) ($_POST['lokasi_ditemukan'] ?? ''));
-            $kondisiTemu = (string) ($_POST['kondisi_ditemukan'] ?? 'baik');
-            $catatan     = trim((string) ($_POST['catatan'] ?? ''));
-            $sinkronUnit = !empty($_POST['sinkron_unit']);
-
-            if ($idOpname <= 0 || $kodeScan === '') {
-                throw new RuntimeException('Sesi opname dan kode aset wajib diisi.');
+        if ($action === 'backup_save' || $action === 'backup_download') {
+            if (!databaseHasObjects($pdo)) {
+                throw new RuntimeException('Database saat ini kosong (0 tabel). Pulihkan database dari file backup sebelum membuat backup baru.');
             }
-            if (!in_array($hasil, ['cocok', 'pindah_lokasi', 'rusak', 'hilang'], true)) {
-                throw new RuntimeException('Hasil opname tidak valid.');
+            $filename = createDatabaseBackup($pdo);
+            if ($action === 'backup_download') {
+                sendDatabaseBackupDownload(databaseBackupPath($filename), $filename);
             }
-            if (!in_array($kondisiTemu, ['baik', 'rusak ringan', 'rusak berat'], true)) {
-                throw new RuntimeException('Kondisi tidak valid.');
+            setFlash('success', 'Backup database berhasil disimpan (' . $filename . ') dan tersedia pada riwayat backup.');
+        } elseif ($action === 'delete_backup') {
+            $filename = (string) ($_POST['filename'] ?? '');
+            $path = databaseBackupPath($filename);
+            if (!unlink($path)) {
+                throw new RuntimeException('File backup tidak dapat dihapus.');
+            }
+            setFlash('success', 'File backup berhasil dihapus.');
+        } elseif ($action === 'restore') {
+            if (!hash_equals('RESTORE db_peminjaman_alat', trim((string) ($_POST['confirm_restore'] ?? '')))) {
+                throw new RuntimeException('Konfirmasi restore tidak cocok. Ketik tepat: RESTORE db_peminjaman_alat.');
             }
 
-            // Cari unit berdasar kode_aset atau nomor_seri
-            $qUnit = $pdo->prepare(
-                'SELECT id_unit, kode_aset, lokasi, kondisi, status_unit
-                 FROM alat_unit
-                 WHERE LOWER(kode_aset) = LOWER(?) OR LOWER(COALESCE(nomor_seri, "")) = LOWER(?)
-                 LIMIT 1'
-            );
-            $qUnit->execute([$kodeScan, $kodeScan]);
-            $unit = $qUnit->fetch();
-
-            if (!$unit) {
-                throw new RuntimeException("Unit dengan kode \"{$kodeScan}\" tidak terdaftar di tabel alat_unit.");
-            }
-
-            $lokFinal = $lokasiTemu !== '' ? substr($lokasiTemu, 0, 60) : $unit['lokasi'];
-
-            $ins = $pdo->prepare(
-                'INSERT INTO opname_detail (id_opname, id_unit, hasil, lokasi_ditemukan, kondisi_ditemukan, catatan)
-                 VALUES (?, ?, ?, ?, ?, ?)
-                 ON DUPLICATE KEY UPDATE
-                    hasil = VALUES(hasil),
-                    lokasi_ditemukan = VALUES(lokasi_ditemukan),
-                    kondisi_ditemukan = VALUES(kondisi_ditemukan),
-                    catatan = VALUES(catatan),
-                    waktu_scan = CURRENT_TIMESTAMP()'
-            );
-            $ins->execute([
-                $idOpname,
-                (int) $unit['id_unit'],
-                $hasil,
-                $lokFinal,
-                $kondisiTemu,
-                $catatan !== '' ? substr($catatan, 0, 255) : null,
-            ]);
-
-            if ($sinkronUnit) {
-                $newStatus = $unit['status_unit'];
-                if ($hasil === 'rusak' && $kondisiTemu === 'rusak berat') {
-                    $newStatus = 'rusak';
-                } elseif ($hasil === 'hilang') {
-                    $newStatus = 'maintenance';
+            $source = (string) ($_POST['restore_source'] ?? 'saved');
+            if ($source === 'saved') {
+                $sourcePath = databaseBackupPath((string) ($_POST['filename'] ?? ''));
+            } elseif ($source === 'upload') {
+                $upload = $_FILES['sql_file'] ?? null;
+                if (!is_array($upload) || (int) ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+                    throw new RuntimeException('Pilih file .sql yang valid untuk diunggah.');
                 }
-                $updU = $pdo->prepare('UPDATE alat_unit SET lokasi = ?, kondisi = ?, status_unit = ? WHERE id_unit = ?');
-                $updU->execute([$lokFinal, $kondisiTemu, $newStatus, (int) $unit['id_unit']]);
+                if (strtolower(pathinfo((string) $upload['name'], PATHINFO_EXTENSION)) !== 'sql'
+                    || (int) $upload['size'] > DATABASE_BACKUP_MAX_BYTES
+                    || !is_uploaded_file((string) $upload['tmp_name'])) {
+                    throw new RuntimeException('File harus berekstensi .sql, berasal dari unggahan, dan berukuran maksimal 64 MB.');
+                }
+                validateDatabaseRestoreFile((string) $upload['tmp_name']);
+                $filename = databaseBackupFilename('backup');
+                $sourcePath = databaseBackupDirectory() . DIRECTORY_SEPARATOR . $filename;
+                if (!move_uploaded_file((string) $upload['tmp_name'], $sourcePath)) {
+                    throw new RuntimeException('File upload tidak dapat dipindahkan ke penyimpanan backup.');
+                }
+                @chmod($sourcePath, 0600);
+            } else {
+                throw new RuntimeException('Sumber restore tidak valid.');
             }
 
-            setFlash('success', "Unit {$unit['kode_aset']} tercatat pada opname ({$hasil}).");
-            redirect('admin/opname.php?sesi=' . $idOpname);
-        } elseif ($action === 'finish_session') {
-            $idOpname = (int) ($_POST['id_opname'] ?? 0);
-            $upd = $pdo->prepare('UPDATE opname_sesi SET status = "selesai", tgl_selesai = NOW() WHERE id_opname = ?');
-            $upd->execute([$idOpname]);
+            $safetyFilename = restoreDatabaseBackup($pdo, $sourcePath);
+            if ($safetyFilename !== '') {
+                catatLog($pdo, (int) $user['id_user'], 'RESTORE DATABASE', 'Restore db_peminjaman_alat; snapshot keselamatan: ' . $safetyFilename);
+                setFlash('success', 'Restore database berhasil. Snapshot sebelum restore tersimpan sebagai ' . $safetyFilename . '.');
+            } else {
+                catatLog($pdo, (int) $user['id_user'], 'RESTORE DATABASE', 'Restore db_peminjaman_alat dari kondisi database kosong.');
+                setFlash('success', 'Restore database berhasil. Seluruh tabel, data, dan fungsi fn_hitung_denda telah dipulihkan.');
+            }
+        } elseif ($action === 'purge_database') {
+            if (($_POST['confirm_purge_checkbox'] ?? '') !== '1') {
+                throw new RuntimeException('Centang kotak konfirmasi terlebih dahulu sebelum mengosongkan database.');
+            }
+            if (!hash_equals('HAPUS db_peminjaman_alat', trim((string) ($_POST['confirm_purge_text'] ?? '')))) {
+                throw new RuntimeException('Teks konfirmasi tidak cocok. Ketik tepat: HAPUS db_peminjaman_alat.');
+            }
 
-            $qKode = $pdo->prepare('SELECT kode_opname FROM opname_sesi WHERE id_opname = ?');
-            $qKode->execute([$idOpname]);
-            $kodeOp = (string) ($qKode->fetchColumn() ?: $idOpname);
-
-            catatLog($pdo, $user['id_user'], 'SELESAI OPNAME', "Menyelesaikan sesi opname {$kodeOp}");
-            setFlash('success', "Sesi opname {$kodeOp} telah diselesaikan.");
-            redirect('admin/opname.php?sesi=' . $idOpname);
+            $dropped = purgeDatabaseObjects($pdo);
+            $summaryText = sprintf(
+                '%d tabel, %d view, %d function/procedure, %d trigger, %d event',
+                $dropped['tables'],
+                $dropped['views'],
+                $dropped['routines'],
+                $dropped['triggers'],
+                $dropped['events']
+            );
+            setFlash(
+                'warning',
+                'Database db_peminjaman_alat berhasil dikosongkan (' . $summaryText . ' dihapus). Gunakan panel Restore Database di bawah untuk memulihkan kembali.'
+            );
+        } else {
+            throw new RuntimeException('Aksi backup/restore tidak dikenal.');
         }
     } catch (PDOException $e) {
+        error_log('Backup/restore database gagal: ' . $e->getMessage());
         setFlash('error', extractSqlErrorMessage($e));
-    } catch (RuntimeException $e) {
+    } catch (Throwable $e) {
+        error_log('Backup/restore database gagal: ' . $e->getMessage());
         setFlash('error', $e->getMessage());
     }
-
     redirect('admin/opname.php');
 }
 
-$sesiList = $pdo->query(
-    'SELECT s.*, u.nama_lengkap AS admin_nama, COUNT(d.id_opname_detail) AS jumlah_scan
-     FROM opname_sesi s
-     JOIN users u ON s.id_admin = u.id_user
-     LEFT JOIN opname_detail d ON s.id_opname = d.id_opname
-     GROUP BY s.id_opname
-     ORDER BY (s.status = "berjalan") DESC, s.id_opname DESC
-     LIMIT 20'
-)->fetchAll();
-
-$activeSesiId = (int) ($_GET['sesi'] ?? ($sesiList[0]['id_opname'] ?? 0));
-$activeSesi   = null;
-foreach ($sesiList as $s) {
-    if ((int) $s['id_opname'] === $activeSesiId) {
-        $activeSesi = $s;
-        break;
-    }
-}
-
-$lokasiOptions = $pdo->query(
-    'SELECT DISTINCT lokasi FROM alat_unit WHERE lokasi IS NOT NULL AND lokasi <> "" ORDER BY lokasi ASC'
-)->fetchAll(PDO::FETCH_COLUMN);
-
-$scannedRows   = [];
-$unscannedRows = [];
-$totalTarget   = 0;
-
-if ($activeSesi) {
-    $stmtScanned = $pdo->prepare(
-        'SELECT d.*, v.kode_aset, v.nama_alat, v.nama_kategori, v.lokasi AS lokasi_tercatat, v.kode_meja, v.warna_strip
-         FROM opname_detail d
-         JOIN v_unit_aset v ON d.id_unit = v.id_unit
-         WHERE d.id_opname = ?
-         ORDER BY d.waktu_scan DESC'
-    );
-    $stmtScanned->execute([$activeSesiId]);
-    $scannedRows = $stmtScanned->fetchAll();
-
-    $targetSql = 'SELECT v.* FROM v_unit_aset v
-                  WHERE v.status_unit <> "dihapus"
-                    AND v.id_unit NOT IN (SELECT id_unit FROM opname_detail WHERE id_opname = ?)';
-    $targetParams = [$activeSesiId];
-    if (!empty($activeSesi['lokasi_target'])) {
-        $targetSql .= ' AND v.lokasi = ?';
-        $targetParams[] = $activeSesi['lokasi_target'];
-    }
-    $targetSql .= ' ORDER BY v.kode_aset ASC';
-    $stmtUnscanned = $pdo->prepare($targetSql);
-    $stmtUnscanned->execute($targetParams);
-    $unscannedRows = $stmtUnscanned->fetchAll();
-
-    $totalTarget = count($scannedRows) + count($unscannedRows);
-}
-
-$pageTitle     = 'Stock Opname Unit Aset';
-$pageSubtitle  = 'Verifikasi keberadaan & kondisi unit fisik menggunakan scan QR / kode aset';
-$activeMenu    = 'opname';
-$needQrScanner = true;
+$dbStatus = inspectDatabaseStatus($pdo);
+$backups = listDatabaseBackups();
+$pageTitle = 'Backup & Restore Database';
+$pageSubtitle = 'Kelola salinan aman, uji kosongkan database, dan pulihkan db_peminjaman_alat';
+$activeMenu = 'backup';
 
 require __DIR__ . '/../partials/header.php';
 require __DIR__ . '/../partials/sidebar.php';
 ?>
 
-<div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-    <!-- Kolom Kiri: Buat / Pilih Sesi Opname -->
-    <div class="xl:col-span-4 space-y-5">
-        <div class="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs">
-            <h2 class="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
-                <i data-lucide="clipboard-check" class="w-4 h-4 text-indigo-600"></i>
-                Mulai Sesi Opname Baru
-            </h2>
-            <form method="POST" class="space-y-3">
+<!-- Status Langsung Database -->
+<?php if ($dbStatus['is_empty']): ?>
+    <section class="mb-6 rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+            <div class="flex items-start gap-3">
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+                    <i data-lucide="alert-triangle" class="h-5 w-5"></i>
+                </span>
+                <div>
+                    <h2 class="text-sm font-bold text-amber-950">Database Sedang Kosong (Mode Pemulihan Admin)</h2>
+                    <p class="mt-1 text-xs leading-5 text-amber-900">
+                        Saat ini <code class="font-mono-code font-bold"><?= e(DB_NAME) ?></code> memiliki <strong>0 tabel</strong>, <strong>0 view</strong>, dan function <code class="font-mono-code font-bold">fn_hitung_denda</code> belum terpasang.
+                        Gunakan panel <strong>Restore Database</strong> di bawah (dari <em>Backup tersimpan</em> atau <em>Unggah file .sql</em>) untuk memulihkan seluruh struktur dan data.
+                    </p>
+                </div>
+            </div>
+            <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-200/80 px-3 py-1 text-xs font-bold text-amber-950">
+                Menunggu Restore
+            </span>
+        </div>
+    </section>
+<?php else: ?>
+    <section class="mb-6 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 text-xs text-slate-600">
+            <span class="h-2.5 w-2.5 rounded-full <?= $dbStatus['has_fn_hitung_denda'] ? 'bg-emerald-500' : 'bg-amber-500' ?>"></span>
+            <span>
+                Status <code class="font-mono-code font-semibold text-slate-800"><?= e(DB_NAME) ?></code>:
+                <strong class="text-slate-900"><?= (int) $dbStatus['tables'] ?></strong> tabel ·
+                <strong class="text-slate-900"><?= (int) $dbStatus['views'] ?></strong> view ·
+                <strong class="text-slate-900"><?= (int) $dbStatus['routines'] ?></strong> function/procedure ·
+                <strong class="text-slate-900"><?= (int) $dbStatus['triggers'] ?></strong> trigger
+            </span>
+        </div>
+        <div class="flex items-center gap-2 text-xs">
+            <span class="rounded-full px-2.5 py-1 font-semibold <?= $dbStatus['has_fn_hitung_denda'] ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20' : 'bg-rose-50 text-rose-700 ring-1 ring-rose-600/20' ?>">
+                fn_hitung_denda: <?= $dbStatus['has_fn_hitung_denda'] ? 'Aktif' : 'Tidak ditemukan' ?>
+            </span>
+        </div>
+    </section>
+<?php endif; ?>
+
+<section class="grid gap-5 lg:grid-cols-2">
+    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="flex items-start gap-3">
+            <div class="rounded-xl bg-indigo-50 p-3 text-indigo-700"><i data-lucide="database" class="h-5 w-5"></i></div>
+            <div><h2 class="font-bold text-slate-900">Backup Database</h2><p class="mt-1 text-sm text-slate-500">Ekspor struktur, isi tabel, trigger, event, procedure, dan function termasuk fn_hitung_denda.</p></div>
+        </div>
+        <div class="mt-4 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+            File disimpan di <code>storage/backups</code>, dilindungi aturan Apache dan hanya dapat diunduh oleh admin setelah login.
+            <?= databaseClientAvailable('mysqldump') ? 'Ekspor menggunakan mysqldump.' : 'mysqldump tidak tersedia; ekspor memakai PDO sebagai fallback.' ?>
+        </div>
+        <div class="mt-4 flex flex-wrap gap-2">
+            <form method="POST">
                 <?= csrfField() ?>
-                <input type="hidden" name="action" value="start_session">
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">Target Lokasi (opsional)</label>
-                    <input type="text" name="lokasi_target" list="opnameLokasiList" placeholder="Kosongkan untuk semua lokasi..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 outline-none">
-                    <datalist id="opnameLokasiList">
-                        <?php foreach ($lokasiOptions as $lo): ?>
-                            <option value="<?= e($lo) ?>">
-                        <?php endforeach; ?>
-                    </datalist>
-                </div>
-
-                <div>
-                    <label class="block text-xs font-semibold text-slate-700 mb-1">Catatan Sesi</label>
-                    <input type="text" name="catatan" maxlength="255" placeholder="Contoh: Opname Akhir Semester Ganjil..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2 text-sm focus:border-indigo-500 outline-none">
-                </div>
-
-                <button type="submit" class="w-full rounded-xl bg-indigo-600 hover:bg-indigo-700 py-2.5 text-sm font-semibold text-white transition">
-                    + Buat Sesi Opname
-                </button>
+                <input type="hidden" name="action" value="backup_save">
+                <button class="min-h-11 rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed" type="submit" <?= $dbStatus['is_empty'] ? 'disabled' : '' ?>>Simpan Backup</button>
+            </form>
+            <form method="POST">
+                <?= csrfField() ?>
+                <input type="hidden" name="action" value="backup_download">
+                <button class="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed" type="submit" <?= $dbStatus['is_empty'] ? 'disabled' : '' ?>>Backup &amp; Unduh .sql</button>
             </form>
         </div>
+    </article>
 
-        <div class="rounded-2xl bg-white border border-slate-200/80 shadow-xs overflow-hidden">
-            <div class="px-4 py-3 border-b border-slate-100 text-xs font-bold uppercase tracking-wider text-slate-500">
-                Riwayat Sesi Opname
-            </div>
-            <div class="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
-                <?php if (empty($sesiList)): ?>
-                    <div class="p-6 text-center text-xs text-slate-400">Belum ada sesi opname.</div>
-                <?php else: ?>
-                    <?php foreach ($sesiList as $s): ?>
-                        <?php $isCurrent = (int) $s['id_opname'] === $activeSesiId; ?>
-                        <a href="<?= e(url('admin/opname.php?sesi=' . (int) $s['id_opname'])) ?>" class="block px-4 py-3 hover:bg-slate-50 transition <?= $isCurrent ? 'bg-indigo-50/70 border-l-4 border-indigo-600' : '' ?>">
-                            <div class="flex items-center justify-between gap-2">
-                                <span class="font-mono-code text-xs font-bold text-slate-900"><?= e($s['kode_opname']) ?></span>
-                                <span class="rounded-full px-2 py-0.5 text-[10px] font-bold <?= $s['status'] === 'berjalan' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700' ?>">
-                                    <?= e(ucfirst($s['status'])) ?>
-                                </span>
-                            </div>
-                            <div class="mt-1 text-xs text-slate-600">
-                                Target: <strong><?= e($s['lokasi_target'] ?: 'Semua Ruangan') ?></strong> · <?= (int) $s['jumlah_scan'] ?> discan
-                            </div>
-                            <div class="text-[11px] text-slate-400 mt-0.5"><?= e(formatTanggal($s['tgl_mulai'], true)) ?></div>
-                        </a>
+    <article class="rounded-2xl border border-rose-200 bg-white p-5 shadow-sm">
+        <div class="flex items-start gap-3">
+            <div class="rounded-xl bg-rose-50 p-3 text-rose-700"><i data-lucide="rotate-ccw" class="h-5 w-5"></i></div>
+            <div><h2 class="font-bold text-slate-900">Restore Database</h2><p class="mt-1 text-sm text-slate-500">Restore akan mengganti atau memulihkan struktur dan data database saat ini.</p></div>
+        </div>
+        <div class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+            Saat database masih berisi data, sistem membuat snapshot keselamatan sebelum restore. Jika database sedang kosong, restore langsung memulihkan seluruh struktur, data, dan <code class="font-mono-code">fn_hitung_denda</code>. Unggah maksimal 64 MB.
+        </div>
+        <form method="POST" enctype="multipart/form-data" class="mt-4 space-y-3" onsubmit="return confirm('PERINGATAN: restore akan menimpa/memulihkan data db_peminjaman_alat. Lanjutkan hanya jika Anda yakin.');">
+            <?= csrfField() ?>
+            <input type="hidden" name="action" value="restore">
+            <label class="block text-xs font-semibold text-slate-700">Sumber file
+                <select name="restore_source" id="restoreSource" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" onchange="toggleRestoreSource()">
+                    <option value="saved">Backup tersimpan</option>
+                    <option value="upload">Unggah file .sql</option>
+                </select>
+            </label>
+            <label id="savedBackupField" class="block text-xs font-semibold text-slate-700">Pilih backup tersimpan
+                <select name="filename" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                    <option value="">Pilih file backup</option>
+                    <?php foreach ($backups as $backup): ?>
+                        <option value="<?= e($backup['filename']) ?>"><?= e($backup['filename']) ?> (<?= e($backup['kind']) ?>)</option>
                     <?php endforeach; ?>
-                <?php endif; ?>
+                </select>
+            </label>
+            <label id="uploadBackupField" class="hidden block text-xs font-semibold text-slate-700">File SQL (maksimal 64 MB)
+                <input type="file" name="sql_file" accept=".sql,application/sql,text/plain" class="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+            </label>
+            <label class="block text-xs font-semibold text-slate-700">Ketik <code>RESTORE db_peminjaman_alat</code> untuk konfirmasi
+                <input type="text" name="confirm_restore" autocomplete="off" required class="mt-1 w-full rounded-lg border border-rose-300 px-3 py-2 text-sm font-mono-code">
+            </label>
+            <button type="submit" class="min-h-11 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700">Pulihkan Database</button>
+        </form>
+    </article>
+</section>
+
+<!-- Panel Aksi Berbahaya: Hapus / Kosongkan Database -->
+<section class="mt-6 rounded-2xl border-2 border-rose-300 bg-rose-50/40 p-5 shadow-sm">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="flex items-start gap-3">
+            <div class="rounded-xl bg-rose-600 p-3 text-white shadow-sm">
+                <i data-lucide="triangle-alert" class="h-5 w-5"></i>
+            </div>
+            <div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="font-bold text-rose-950">Zona Berbahaya: Hapus / Kosongkan Database</h2>
+                    <span class="rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 ring-1 ring-rose-300">Khusus Uji Coba Backup &amp; Restore</span>
+                </div>
+                <p class="mt-1 text-xs leading-5 text-rose-900">
+                    Menghapus seluruh tabel, view, trigger, event, stored procedure, dan function (termasuk <code class="font-mono-code">fn_hitung_denda</code>) pada <code class="font-mono-code font-bold"><?= e(DB_NAME) ?></code> dengan <code class="font-mono-code">SET FOREIGN_KEY_CHECKS = 0</code> lalu mengembalikannya ke <code class="font-mono-code">1</code>.
+                    Setelah dikosongkan, halaman ini tetap dapat diakses oleh Admin untuk menguji pemulihan melalui <strong>Restore Database</strong>.
+                </p>
             </div>
         </div>
-    </div>
 
-    <!-- Kolom Kanan: Workspace Scan Opname -->
-    <div class="xl:col-span-8 space-y-5">
-        <?php if (!$activeSesi): ?>
-            <div class="rounded-2xl bg-white border border-slate-200 p-10 text-center text-slate-400">
-                <i data-lucide="scan-line" class="w-10 h-10 mx-auto mb-2 text-slate-300"></i>
-                <p class="text-sm font-semibold text-slate-600">Pilih atau mulai sesi opname di panel kiri</p>
-            </div>
-        <?php else: ?>
-            <?php
-            $scannedCount = count($scannedRows);
-            $pct = $totalTarget > 0 ? round(($scannedCount / $totalTarget) * 100) : 0;
-            ?>
-            <!-- Header Sesi & Progress -->
-            <div class="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs">
-                <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-                    <div>
-                        <div class="flex items-center gap-2">
-                            <h2 class="font-mono-code text-base font-extrabold text-slate-900"><?= e($activeSesi['kode_opname']) ?></h2>
-                            <span class="rounded-full px-2.5 py-0.5 text-xs font-bold <?= $activeSesi['status'] === 'berjalan' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700' ?>">
-                                <?= e(ucfirst($activeSesi['status'])) ?>
-                            </span>
-                        </div>
-                        <p class="text-xs text-slate-500 mt-0.5">
-                            Target: <strong><?= e($activeSesi['lokasi_target'] ?: 'Semua Lokasi') ?></strong>
-                            <?= !empty($activeSesi['catatan']) ? ' · ' . e($activeSesi['catatan']) : '' ?>
-                        </p>
-                    </div>
-                    <?php if ($activeSesi['status'] === 'berjalan'): ?>
-                        <form method="POST" onsubmit="return confirm('Selesaikan sesi opname <?= e($activeSesi['kode_opname']) ?>?');">
-                            <?= csrfField() ?>
-                            <input type="hidden" name="action" value="finish_session">
-                            <input type="hidden" name="id_opname" value="<?= $activeSesiId ?>">
-                            <button type="submit" class="rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition">
-                                Selesaikan Sesi Opname
-                            </button>
-                        </form>
-                    <?php endif; ?>
-                </div>
-
-                <div class="flex justify-between text-xs font-semibold text-slate-600 mb-1.5">
-                    <span>Progres Verifikasi Unit</span>
-                    <span><?= $scannedCount ?> / <?= $totalTarget ?> unit (<?= $pct ?>%)</span>
-                </div>
-                <div class="h-2.5 rounded-full bg-slate-100 overflow-hidden">
-                    <div class="h-full bg-indigo-600 rounded-full transition-all" style="width: <?= $pct ?>%"></div>
-                </div>
-            </div>
-
-            <!-- Form Scan QR Opname (aktif jika status = berjalan) -->
-            <?php if ($activeSesi['status'] === 'berjalan'): ?>
-                <div class="rounded-2xl bg-white border border-indigo-200/80 p-5 shadow-xs">
-                    <h3 class="text-sm font-bold text-slate-900 mb-3 flex items-center gap-2">
-                        <i data-lucide="qr-code" class="w-4 h-4 text-indigo-600"></i>
-                        Scan QR / Kode Aset untuk Verifikasi Opname
-                    </h3>
-                    <form method="POST" id="opnameScanForm" class="space-y-3">
-                        <?= csrfField() ?>
-                        <input type="hidden" name="action" value="scan_unit">
-                        <input type="hidden" name="id_opname" value="<?= $activeSesiId ?>">
-
-                        <div class="flex flex-wrap sm:flex-nowrap gap-2">
-                            <div class="relative flex-1 min-w-[200px]">
-                                <i data-lucide="scan-line" class="w-4 h-4 text-indigo-600 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-                                <input
-                                    type="text"
-                                    name="kode_scan"
-                                    id="opnameScanInput"
-                                    autofocus
-                                    required
-                                    autocomplete="off"
-                                    placeholder="Scan QR unit (contoh: PC-0007 / LPT-0001)..."
-                                    class="scanner-pulse w-full rounded-xl border border-indigo-300 bg-indigo-50/30 pl-10 pr-4 py-2.5 text-sm font-mono-code focus:bg-white focus:border-indigo-600 outline-none"
-                                >
-                            </div>
-                            <button type="button" id="opnameCamBtn" class="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2.5 text-xs font-semibold text-slate-700 shrink-0">
-                                <i data-lucide="camera" class="w-4 h-4 text-indigo-600"></i>
-                                <span>Kamera</span>
-                            </button>
-                        </div>
-
-                        <div id="opnameCamBox" class="hidden rounded-xl bg-slate-950 p-3">
-                            <div id="opnameQrReader" class="max-w-sm mx-auto rounded-lg overflow-hidden"></div>
-                        </div>
-
-                        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1">Hasil Pemeriksaan</label>
-                                <select name="hasil" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-semibold focus:border-indigo-500 outline-none">
-                                    <option value="cocok">Cocok (Sesuai)</option>
-                                    <option value="pindah_lokasi">Pindah Lokasi</option>
-                                    <option value="rusak">Rusak / Bermasalah</option>
-                                    <option value="hilang">Hilang / Tidak Ditemukan</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1">Lokasi Ditemukan</label>
-                                <input type="text" name="lokasi_ditemukan" value="<?= e($activeSesi['lokasi_target'] ?? '') ?>" placeholder="Sama dengan tercatat" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 outline-none">
-                            </div>
-                            <div>
-                                <label class="block text-xs font-semibold text-slate-700 mb-1">Kondisi Fisik</label>
-                                <select name="kondisi_ditemukan" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-indigo-500 outline-none">
-                                    <option value="baik">Baik</option>
-                                    <option value="rusak ringan">Rusak Ringan</option>
-                                    <option value="rusak berat">Rusak Berat</option>
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-                            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                                <input type="checkbox" name="sinkron_unit" value="1" checked class="h-4 w-4 rounded border-slate-300 text-indigo-600">
-                                <span>Sinkronkan lokasi &amp; kondisi ke data unit (<code class="font-mono-code">alat_unit</code>)</span>
-                            </label>
-                            <button type="submit" class="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-xs font-semibold text-white">
-                                Catat Verifikasi Unit
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            <?php endif; ?>
-
-            <!-- Daftar Sudah Diverifikasi -->
-            <div class="rounded-2xl bg-white border border-slate-200/80 shadow-xs overflow-hidden">
-                <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-                    <h3 class="text-sm font-bold text-slate-900">Unit Terverifikasi (<?= count($scannedRows) ?>)</h3>
-                </div>
-                <div class="overflow-x-auto">
-                    <table class="w-full text-xs text-left">
-                        <thead class="bg-slate-50 text-slate-500 uppercase border-b border-slate-100">
-                            <tr>
-                                <th class="px-4 py-2.5 font-semibold">Kode Aset</th>
-                                <th class="px-4 py-2.5 font-semibold">Model Alat</th>
-                                <th class="px-4 py-2.5 font-semibold">Lokasi Temu</th>
-                                <th class="px-4 py-2.5 font-semibold">Hasil &amp; Kondisi</th>
-                                <th class="px-4 py-2.5 font-semibold">Waktu Scan</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <?php if (empty($scannedRows)): ?>
-                                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400">Belum ada unit yang discan pada sesi ini.</td></tr>
-                            <?php else: ?>
-                                <?php foreach ($scannedRows as $sr): ?>
-                                    <tr>
-                                        <td class="px-4 py-2.5 font-mono-code font-bold text-indigo-700"><?= e($sr['kode_aset']) ?></td>
-                                        <td class="px-4 py-2.5 font-medium text-slate-900"><?= e($sr['nama_alat']) ?></td>
-                                        <td class="px-4 py-2.5 text-slate-600"><?= e($sr['lokasi_ditemukan'] ?: '-') ?></td>
-                                        <td class="px-4 py-2.5 space-x-1">
-                                            <span class="rounded-full px-2 py-0.5 font-semibold <?= $sr['hasil'] === 'cocok' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700' ?>">
-                                                <?= e(str_replace('_', ' ', $sr['hasil'])) ?>
-                                            </span>
-                                            <?= kondisiBadge($sr['kondisi_ditemukan']) ?>
-                                        </td>
-                                        <td class="px-4 py-2.5 text-slate-400"><?= e(formatTanggal($sr['waktu_scan'], true)) ?></td>
-                                    </tr>
-                                <?php endforeach; ?>
-                            <?php endif; ?>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Daftar Belum Discan -->
-            <div class="rounded-2xl bg-white border border-slate-200/80 shadow-xs overflow-hidden">
-                <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-                    <h3 class="text-sm font-bold text-slate-900">Belum Discan pada Target Ini (<?= count($unscannedRows) ?>)</h3>
-                </div>
-                <div class="overflow-x-auto max-h-[280px] overflow-y-auto">
-                    <table class="w-full text-xs text-left">
-                        <thead class="bg-slate-50 text-slate-500 uppercase border-b border-slate-100 sticky top-0">
-                            <tr>
-                                <th class="px-4 py-2.5 font-semibold">Kode Aset</th>
-                                <th class="px-4 py-2.5 font-semibold">Model Alat</th>
-                                <th class="px-4 py-2.5 font-semibold">Lokasi / Meja</th>
-                                <th class="px-4 py-2.5 font-semibold">Status</th>
-                                <?php if ($activeSesi['status'] === 'berjalan'): ?>
-                                    <th class="px-4 py-2.5 font-semibold text-right">Pilih</th>
-                                <?php endif; ?>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100">
-                            <?php if (empty($unscannedRows)): ?>
-                                <tr><td colspan="5" class="px-4 py-6 text-center text-emerald-600 font-semibold">Seluruh unit target sudah terverifikasi!</td></tr>
-                            <?php else: ?>
-                                <?php foreach ($unscannedRows as $ur): ?>
-                                    <tr>
-                                        <td class="px-4 py-2.5 font-mono-code font-bold text-slate-800"><?= e($ur['kode_aset']) ?></td>
-                                        <td class="px-4 py-2.5 text-slate-800"><?= e($ur['nama_alat']) ?></td>
-                                        <td class="px-4 py-2.5 text-slate-600"><?= e(trim(($ur['lokasi'] ?? '') . ($ur['kode_meja'] ? ' · ' . $ur['kode_meja'] : '')) ?: '-') ?></td>
-                                        <td class="px-4 py-2.5"><?= unitStatusBadge($ur['status_unit']) ?></td>
-                                        <?php if ($activeSesi['status'] === 'berjalan'): ?>
-                                            <td class="px-4 py-2.5 text-right">
-                                                <button type="button" onclick="quickFillOpname(<?= json_encode($ur['kode_aset']) ?>)" class="rounded-lg bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 font-semibold text-indigo-700">
-                                                    Verifikasi
-                                                </button>
-                                            </td>
-                                        <?php endif; ?>
-                                    </tr>
-                                <?php endforeach; ?>
-                            <?php endif; ?>
-                        </tbody>
-                    </table>
-                </div>
+        <?php if (!$dbStatus['is_empty']): ?>
+            <div class="flex w-full min-w-0 flex-wrap gap-2 sm:w-auto sm:shrink-0">
+                <form method="POST" class="w-full sm:w-auto">
+                    <?= csrfField() ?>
+                    <input type="hidden" name="action" value="backup_save">
+                    <button type="submit" class="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-800 hover:bg-indigo-50 transition sm:w-auto">
+                        <i data-lucide="save" class="h-3.5 w-3.5"></i>
+                        <span>Buat Backup .sql Dulu</span>
+                    </button>
+                </form>
+                <form method="POST" class="w-full sm:w-auto">
+                    <?= csrfField() ?>
+                    <input type="hidden" name="action" value="backup_download">
+                    <button type="submit" class="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 transition sm:w-auto">
+                        <i data-lucide="download" class="h-3.5 w-3.5"></i>
+                        <span>Unduh Backup .sql</span>
+                    </button>
+                </form>
             </div>
         <?php endif; ?>
     </div>
-</div>
+
+    <div class="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-950 flex items-start gap-2.5">
+        <i data-lucide="shield-alert" class="h-4 w-4 text-amber-700 shrink-0 mt-0.5"></i>
+        <div>
+            <strong>Pengingat Penting:</strong> Pastikan Anda sudah membuat/menyimpan minimal 1 file backup <code class="font-mono-code">.sql</code> (di <em>Riwayat File Backup</em> atau di komputer Anda) sebelum menjalankan aksi pengosongan ini.
+            <?php if (count($backups) === 0): ?>
+                <span class="font-bold text-rose-700">Saat ini belum ada file backup tersimpan!</span>
+            <?php else: ?>
+                <span>Saat ini tersedia <strong><?= count($backups) ?></strong> file backup di penyimpanan.</span>
+            <?php endif; ?>
+        </div>
+    </div>
+
+    <form method="POST" id="purgeDatabaseForm" class="mt-4 space-y-3" onsubmit="return confirm('PERINGATAN KERAS: Seluruh tabel, data, view, trigger, dan function di db_peminjaman_alat akan DIHAPUS/DIKOSONGKAN sekarang! Lanjutkan hanya jika Anda sudah memiliki backup .sql dan siap menguji restore.');">
+        <?= csrfField() ?>
+        <input type="hidden" name="action" value="purge_database">
+
+        <label class="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-white px-3.5 py-2.5 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" name="confirm_purge_checkbox" id="confirmPurgeCheckbox" value="1" class="mt-0.5 h-4 w-4 rounded border-rose-300 text-rose-600 focus:ring-rose-500" <?= $dbStatus['is_empty'] ? 'disabled' : '' ?>>
+            <span>Saya sudah membuat cadangan <code class="font-mono-code">.sql</code> dan memahami bahwa aksi ini menghapus seluruh isi &amp; objek <code class="font-mono-code font-semibold"><?= e(DB_NAME) ?></code> untuk uji coba restore.</span>
+        </label>
+
+        <div class="flex flex-col sm:flex-row sm:items-end gap-3">
+            <label class="flex-1 block text-xs font-semibold text-rose-950">
+                Ketik tepat <code class="font-mono-code bg-white px-1.5 py-0.5 rounded border border-rose-200">HAPUS db_peminjaman_alat</code> untuk mengaktifkan tombol
+                <input
+                    type="text"
+                    name="confirm_purge_text"
+                    id="confirmPurgeText"
+                    autocomplete="off"
+                    placeholder="HAPUS db_peminjaman_alat"
+                    <?= $dbStatus['is_empty'] ? 'disabled' : '' ?>
+                    class="mt-1 w-full rounded-lg border border-rose-300 bg-white px-3 py-2 text-sm font-mono-code text-slate-900 focus:border-rose-600 outline-none"
+                >
+            </label>
+            <button
+                type="submit"
+                id="purgeDatabaseBtn"
+                disabled
+                class="inline-flex items-center justify-center gap-2 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed px-4 py-2.5 text-sm font-semibold text-white transition shrink-0"
+            >
+                <i data-lucide="trash-2" class="h-4 w-4"></i>
+                <span>Kosongkan Database</span>
+            </button>
+        </div>
+    </form>
+</section>
+
+<section class="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-4">
+        <div><h2 class="font-bold text-slate-900">Riwayat File Backup</h2><p class="text-xs text-slate-500">File backup dan snapshot sebelum restore yang masih tersimpan.</p></div>
+        <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600"><?= count($backups) ?> file</span>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500"><tr><th class="px-5 py-3">Nama file</th><th class="px-5 py-3">Jenis</th><th class="px-5 py-3">Ukuran</th><th class="px-5 py-3">Waktu</th><th class="px-5 py-3 text-right">Aksi</th></tr></thead>
+            <tbody class="divide-y divide-slate-100">
+                <?php foreach ($backups as $backup): ?>
+                    <tr>
+                        <td class="whitespace-nowrap px-5 py-3 font-mono-code text-xs"><?= e($backup['filename']) ?></td>
+                        <td class="px-5 py-3"><?= e($backup['kind']) ?></td>
+                        <td class="px-5 py-3"><?= e(number_format($backup['size'] / 1024, 1, ',', '.')) ?> KB</td>
+                        <td class="whitespace-nowrap px-5 py-3"><?= e(date('d-m-Y H:i:s', $backup['modified'])) ?></td>
+                        <td class="px-5 py-3 text-right">
+                            <div class="inline-flex items-center gap-2">
+                                <a href="<?= e(url('admin/opname.php?download=' . rawurlencode($backup['filename']))) ?>" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Unduh</a>
+                                <form method="POST" onsubmit="return confirm('Hapus file backup ini?');">
+                                    <?= csrfField() ?>
+                                    <input type="hidden" name="action" value="delete_backup">
+                                    <input type="hidden" name="filename" value="<?= e($backup['filename']) ?>">
+                                    <button type="submit" class="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50">Hapus</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                <?php endforeach; ?>
+                <?php if (!$backups): ?><tr><td colspan="5" class="px-5 py-10 text-center text-slate-400">Belum ada file backup tersimpan.</td></tr><?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</section>
 
 <script>
-document.addEventListener('DOMContentLoaded', () => {
-    const cam = window.RplInv.initFieldCameraScanner('opnameCamBtn', 'opnameScanInput', 'opnameCamBox', 'opnameQrReader');
-});
-
-function quickFillOpname(kodeAset) {
-    const input = document.getElementById('opnameScanInput');
-    if (!input) return;
-    input.value = kodeAset;
-    input.focus();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+function toggleRestoreSource() {
+    const upload = document.getElementById('restoreSource').value === 'upload';
+    document.getElementById('savedBackupField').classList.toggle('hidden', upload);
+    document.getElementById('uploadBackupField').classList.toggle('hidden', !upload);
 }
-</script>
 
+document.addEventListener('DOMContentLoaded', () => {
+    const cb = document.getElementById('confirmPurgeCheckbox');
+    const txt = document.getElementById('confirmPurgeText');
+    const btn = document.getElementById('purgeDatabaseBtn');
+    const syncPurgeBtn = () => {
+        if (!cb || !txt || !btn) return;
+        const ok = cb.checked && txt.value.trim() === 'HAPUS db_peminjaman_alat';
+        btn.disabled = !ok;
+    };
+    cb?.addEventListener('change', syncPurgeBtn);
+    txt?.addEventListener('input', syncPurgeBtn);
+    syncPurgeBtn();
+});
+</script>
 <?php require __DIR__ . '/../partials/footer.php'; ?>

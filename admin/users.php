@@ -137,7 +137,8 @@ if (isPost()) {
 
 $usersList = $pdo->query(
     'SELECT u.id_user, u.nama_lengkap, u.username, u.role, u.no_telp, u.status, u.created_at,
-            fn_pinjam_aktif(u.id_user) AS pinjam_aktif
+            (SELECT COUNT(*) FROM peminjaman p
+             WHERE p.id_user = u.id_user AND p.status IN ("menunggu", "disetujui")) AS pinjam_aktif
      FROM users u
      ORDER BY FIELD(u.role, "admin", "petugas", "peminjam"), u.id_user ASC'
 )->fetchAll();
@@ -278,10 +279,10 @@ require __DIR__ . '/../partials/sidebar.php';
 
 <!-- Modal Tambah / Edit User -->
 <div id="userModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 id="userModalTitle" class="text-base font-bold text-slate-900">Tambah User Baru</h3>
-            <button type="button" onclick="window.RplInv.closeModal('userModal')" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="window.RplInv.closeModal('userModal')" class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -332,8 +333,8 @@ require __DIR__ . '/../partials/sidebar.php';
             </div>
 
             <div class="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
-                <button type="button" onclick="window.RplInv.closeModal('userModal')" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-sm font-semibold text-white">Simpan Data</button>
+                <button type="button" onclick="window.RplInv.closeModal('userModal')" class="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+                <button type="submit" class="min-h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-sm font-semibold text-white">Simpan Data</button>
             </div>
         </form>
     </div>

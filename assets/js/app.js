@@ -1,5 +1,5 @@
 /**
- * JavaScript Utama RPL-INV
+ * JavaScript Utama Peminjaman Alat STERIDA
  * - Notifikasi Toast dinamis
  * - Pencarian & filter tabel instan
  * - Modal helper
@@ -115,7 +115,7 @@ window.RplInv = (() => {
   }
 
   /**
-   * Inisialisasi widget Scan Barcode pada form peminjaman.
+   * Inisialisasi widget Scan Barcode & Keranjang Multi-Item pada form peminjaman staff.
    * Mendukung scanner USB (keyboard wedge + Enter) dan kamera browser (html5-qrcode).
    */
   function initBorrowBarcodeScanner(options) {
@@ -129,37 +129,341 @@ window.RplInv = (() => {
       selectAlatId = 'id_alat',
       previewBoxId = 'barcodePreviewBox',
       jumlahInputId = 'jumlah',
+      alatCatalog = [],
+      maxPinjamAktif = 3,
+      allowSelectUser = true,
     } = options;
 
+    const form = document.getElementById('staffBorrowForm');
+    const selectUser = document.getElementById('id_user');
+    const borrowerQuotaInfo = document.getElementById('borrowerQuotaInfo');
     const scanInput = document.getElementById(scanInputId);
     const scanBtn = document.getElementById(scanBtnId);
+    const autoAddOnScan = document.getElementById('autoAddOnScan');
     const cameraBtn = document.getElementById(cameraBtnId);
     const cameraBox = document.getElementById(cameraBoxId);
     const selectAlat = document.getElementById(selectAlatId);
     const selectUnit = document.getElementById('id_unit');
     const previewBox = document.getElementById(previewBoxId);
     const jumlahInput = document.getElementById(jumlahInputId);
+    const addPickerBtn = document.getElementById('addPickerToCartBtn');
+    const addBlankBtn = document.getElementById('addBlankStaffCartBtn');
+    const cartContainer = document.getElementById('staffBorrowCart');
+    const cartCountBadge = document.getElementById('staffCartCountBadge');
+    const submitBtn = document.getElementById('submitStaffBorrowBtn');
+    const tglPinjamInput = document.getElementById('tgl_pinjam');
+    const tglKembaliInput = document.getElementById('tgl_kembali_rencana');
     const availableUnitsByAlat = options.availableUnitsByAlat || {};
 
     if (!scanInput || !selectAlat) return;
 
     let html5Scanner = null;
     let cameraActive = false;
+    const cart = new Map();
+    let nextCartKey = 1;
 
-    function populateUnitSelect(idAlat, preferredUnitId = '') {
-      if (!selectUnit) return;
+    function findCatalogItem(idAlat) {
+      return alatCatalog.find((item) => String(item.id) === String(idAlat)) || null;
+    }
+
+    function getQuotaState() {
+      if (!allowSelectUser || !selectUser) {
+        return { selected: true, aktif: 0, sisa: maxPinjamAktif, nama: '' };
+      }
+      const opt = selectUser.options[selectUser.selectedIndex];
+      if (!selectUser.value || !opt) {
+        return { selected: false, aktif: 0, sisa: maxPinjamAktif, nama: '' };
+      }
+      const aktif = Number(opt.dataset.aktif ?? 0);
+      const sisa = Math.max(0, Number(opt.dataset.sisa ?? (maxPinjamAktif - aktif)));
+      return {
+        selected: true,
+        aktif,
+        sisa,
+        nama: opt.dataset.nama || opt.textContent || '',
+      };
+    }
+
+    function updateQuotaUI() {
+      const q = getQuotaState();
+      const cartCount = cart.size;
+      const remainingAfter = Math.max(0, q.sisa - cartCount);
+
+      if (cartCountBadge) {
+        cartCountBadge.textContent = `${cartCount} jenis alat`;
+      }
+
+      if (borrowerQuotaInfo) {
+        if (!q.selected) {
+          borrowerQuotaInfo.className = 'mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600';
+          borrowerQuotaInfo.textContent = `Pilih peminjam untuk melihat sisa kuota (maksimal ${maxPinjamAktif} transaksi aktif).`;
+        } else if (q.sisa === 0) {
+          borrowerQuotaInfo.className = 'mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700';
+          borrowerQuotaInfo.innerHTML = `Kuota peminjam penuh (<strong>${q.aktif}/${maxPinjamAktif}</strong> aktif). <strong>Sisa kuota: 0</strong> — tidak dapat mengajukan pinjaman baru.`;
+        } else if (cartCount > q.sisa) {
+          borrowerQuotaInfo.className = 'mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700';
+          borrowerQuotaInfo.innerHTML = `Aktif: <strong>${q.aktif}/${maxPinjamAktif}</strong> · Sisa kuota: <strong>${q.sisa}</strong> · Daftar berisi <strong>${cartCount}</strong> jenis (melebihi sisa kuota!).`;
+        } else {
+          const cls = remainingAfter === 0
+            ? 'border-amber-200 bg-amber-50 text-amber-800'
+            : 'border-indigo-200 bg-indigo-50/70 text-indigo-800';
+          borrowerQuotaInfo.className = `mt-2 rounded-xl border px-3 py-2 text-xs ${cls}`;
+          borrowerQuotaInfo.innerHTML = `Aktif saat ini: <strong>${q.aktif}/${maxPinjamAktif}</strong> · Sisa kuota awal: <strong>${q.sisa}</strong> · Di daftar: <strong>${cartCount}</strong> · Sisa kuota setelah ajukan: <strong>${remainingAfter}</strong>`;
+        }
+      }
+
+      const quotaExhausted = q.selected && remainingAfter === 0;
+      if (addBlankBtn) addBlankBtn.disabled = quotaExhausted;
+      if (addPickerBtn) addPickerBtn.disabled = q.selected && q.sisa === 0;
+      if (submitBtn) submitBtn.disabled = q.selected && q.sisa === 0;
+    }
+
+    function populateUnitSelectElement(targetSelect, idAlat, preferredUnitId = '') {
+      if (!targetSelect) return;
       const units = availableUnitsByAlat[String(idAlat)] || [];
-      selectUnit.innerHTML = '<option value="">-- Opsional: Pilih Unit Fisik --</option>';
+      targetSelect.innerHTML = '<option value="">-- Opsional: Pilih Unit Fisik --</option>';
       units.forEach((u) => {
         const opt = document.createElement('option');
         opt.value = String(u.id_unit);
         const loc = [u.lokasi, u.kode_meja].filter(Boolean).join(' · ');
         opt.textContent = `${u.kode_aset}${loc ? ' (' + loc + ')' : ''}`;
-        selectUnit.appendChild(opt);
+        targetSelect.appendChild(opt);
       });
       if (preferredUnitId) {
-        selectUnit.value = String(preferredUnitId);
+        targetSelect.value = String(preferredUnitId);
       }
+    }
+
+    function populateUnitSelect(idAlat, preferredUnitId = '') {
+      populateUnitSelectElement(selectUnit, idAlat, preferredUnitId);
+    }
+
+    function renderCart() {
+      if (!cartContainer) return;
+      cartContainer.replaceChildren();
+
+      if (cart.size === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'rounded-xl border border-dashed border-slate-300 px-4 py-3 text-xs text-slate-500';
+        empty.innerHTML = 'Belum ada item di daftar. Scan QR/barcode, klik <strong>Tambah ke Daftar</strong>, atau klik <strong>Tambah Baris Item</strong> untuk memasukkan 1 atau lebih jenis alat.';
+        cartContainer.appendChild(empty);
+        updateQuotaUI();
+        return;
+      }
+
+      cart.forEach((entry, key) => {
+        const row = document.createElement('div');
+        row.className = 'grid grid-cols-1 md:grid-cols-12 items-end gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3';
+
+        // 1. Model alat
+        const alatCol = document.createElement('div');
+        alatCol.className = 'md:col-span-5 min-w-0';
+        const alatLabel = document.createElement('label');
+        alatLabel.className = 'block text-[11px] font-semibold text-slate-700 mb-1';
+        alatLabel.textContent = 'Model / Jenis Alat *';
+        const alatSel = document.createElement('select');
+        alatSel.name = 'item_ids[]';
+        alatSel.required = true;
+        alatSel.dataset.cartSelect = key;
+        alatSel.className = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 outline-none';
+        const ph = document.createElement('option');
+        ph.value = '';
+        ph.textContent = '-- Pilih Jenis Alat --';
+        alatSel.appendChild(ph);
+        alatCatalog.forEach((cat) => {
+          const opt = document.createElement('option');
+          opt.value = String(cat.id);
+          opt.textContent = `[${cat.kode}] ${cat.nama} (Stok: ${cat.stok})`;
+          if (Number(cat.stok) < 1 && String(cat.id) !== entry.id_alat) {
+            opt.disabled = true;
+          }
+          alatSel.appendChild(opt);
+        });
+        alatSel.value = entry.id_alat;
+        const stokHint = document.createElement('div');
+        stokHint.className = 'mt-1 text-[11px] text-slate-500';
+        stokHint.textContent = entry.id_alat ? `Stok tersedia: ${entry.stok} unit` : 'Pilih jenis alat terlebih dahulu.';
+        alatCol.append(alatLabel, alatSel, stokHint);
+
+        // 2. Unit fisik opsional
+        const unitCol = document.createElement('div');
+        unitCol.className = 'md:col-span-4 min-w-0';
+        const unitLabel = document.createElement('label');
+        unitLabel.className = 'block text-[11px] font-semibold text-slate-700 mb-1';
+        unitLabel.textContent = 'Unit Fisik (opsional)';
+        const unitSel = document.createElement('select');
+        unitSel.name = 'item_units[]';
+        unitSel.dataset.cartUnit = key;
+        unitSel.className = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono-code focus:border-indigo-500 outline-none';
+        if (entry.id_alat) {
+          populateUnitSelectElement(unitSel, entry.id_alat, entry.id_unit);
+        } else {
+          unitSel.innerHTML = '<option value="">-- Opsional: Pilih Unit Fisik --</option>';
+        }
+        const unitHint = document.createElement('div');
+        unitHint.className = 'mt-1 text-[11px] text-slate-400';
+        const unitCount = entry.id_alat ? (availableUnitsByAlat[String(entry.id_alat)] || []).length : 0;
+        unitHint.textContent = entry.id_alat
+          ? (unitCount > 0 ? `${unitCount} unit tersedia untuk dipilih` : 'Tidak ada unit terdaftar / opsional')
+          : 'Tersedia setelah memilih alat';
+        unitCol.append(unitLabel, unitSel, unitHint);
+
+        // 3. Jumlah
+        const qtyCol = document.createElement('div');
+        qtyCol.className = 'md:col-span-2 min-w-0';
+        const qtyLabel = document.createElement('label');
+        qtyLabel.className = 'block text-[11px] font-semibold text-slate-700 mb-1';
+        qtyLabel.textContent = 'Jumlah *';
+        const qtyInp = document.createElement('input');
+        qtyInp.type = 'number';
+        qtyInp.name = 'item_quantities[]';
+        qtyInp.min = '1';
+        if (entry.id_alat && entry.stok > 0) {
+          qtyInp.max = String(entry.stok);
+        }
+        qtyInp.value = String(entry.jumlah);
+        qtyInp.required = true;
+        qtyInp.dataset.cartQty = key;
+        qtyInp.className = 'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs focus:border-indigo-500 outline-none';
+        const qtyHint = document.createElement('div');
+        qtyHint.className = 'mt-1 text-[11px] text-slate-400';
+        qtyHint.textContent = entry.id_alat ? `Maks. ${entry.stok}` : 'Min. 1';
+        qtyCol.append(qtyLabel, qtyInp, qtyHint);
+
+        // 4. Hapus
+        const actCol = document.createElement('div');
+        actCol.className = 'md:col-span-1 flex md:justify-end';
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.dataset.removeCart = key;
+        delBtn.className = 'w-full md:w-auto inline-flex items-center justify-center gap-1 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-700 transition';
+        delBtn.title = 'Hapus item dari daftar';
+        delBtn.innerHTML = '<i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span class="md:hidden">Hapus</span>';
+        actCol.appendChild(delBtn);
+
+        row.append(alatCol, unitCol, qtyCol, actCol);
+        cartContainer.appendChild(row);
+      });
+
+      if (window.lucide) {
+        window.lucide.createIcons({ nodes: [cartContainer] });
+      }
+      updateQuotaUI();
+    }
+
+    function addItemToCart({ id_alat, id_unit = '', jumlah = 1 }) {
+      const cat = findCatalogItem(id_alat);
+      if (!cat) {
+        showToast('error', 'Pilih model alat yang valid terlebih dahulu.');
+        return false;
+      }
+      if (Number(cat.stok) < 1) {
+        showToast('warning', `Stok "${cat.nama}" sedang kosong (0 unit).`);
+        return false;
+      }
+
+      const qty = Math.max(1, Number(jumlah) || 1);
+      if (qty > Number(cat.stok)) {
+        showToast('warning', `Jumlah melebihi stok tersedia untuk "${cat.nama}" (${cat.stok} unit).`);
+        return false;
+      }
+
+      const q = getQuotaState();
+      if (q.selected && q.sisa === 0) {
+        showToast('error', `Kuota peminjam sudah penuh (${q.aktif}/${maxPinjamAktif} aktif).`);
+        return false;
+      }
+
+      // Cek apakah jenis alat sudah ada di daftar
+      const existingEntry = [...cart.entries()].find(([, item]) => item.id_alat === String(cat.id));
+      if (existingEntry) {
+        const [key, item] = existingEntry;
+        if (id_unit) {
+          item.id_unit = String(id_unit);
+          item.jumlah = qty;
+          renderCart();
+          showToast('info', `Unit untuk "${cat.nama}" diperbarui di daftar.`);
+          return true;
+        }
+        const nextQty = item.jumlah + qty;
+        if (nextQty > Number(cat.stok)) {
+          showToast('warning', `Total jumlah "${cat.nama}" di daftar melebihi stok (${cat.stok} unit).`);
+          return false;
+        }
+        item.jumlah = nextQty;
+        renderCart();
+        cartContainer?.querySelector(`[data-cart-qty="${key}"]`)?.focus();
+        showToast('success', `Jumlah "${cat.nama}" ditambah menjadi ${nextQty} unit.`);
+        return true;
+      }
+
+      // Gunakan baris kosong jika ada
+      const blankEntry = [...cart.entries()].find(([, item]) => item.id_alat === '');
+      if (blankEntry) {
+        const [, item] = blankEntry;
+        item.id_alat = String(cat.id);
+        item.id_unit = id_unit ? String(id_unit) : '';
+        item.nama = cat.nama;
+        item.kode = cat.kode;
+        item.stok = Number(cat.stok);
+        item.jumlah = qty;
+        renderCart();
+        showToast('success', `"${cat.nama}" ditambahkan ke daftar.`);
+        return true;
+      }
+
+      const limit = q.selected ? q.sisa : maxPinjamAktif;
+      if (cart.size >= limit) {
+        showToast(
+          'error',
+          q.selected
+            ? `Melebihi sisa kuota peminjam (${q.sisa} transaksi tersedia dari maks. ${maxPinjamAktif}).`
+            : `Maksimal ${maxPinjamAktif} jenis alat per pengajuan.`
+        );
+        return false;
+      }
+
+      const key = `row-${nextCartKey++}`;
+      cart.set(key, {
+        id_alat: String(cat.id),
+        id_unit: id_unit ? String(id_unit) : '',
+        nama: cat.nama,
+        kode: cat.kode,
+        stok: Number(cat.stok),
+        jumlah: qty,
+      });
+      renderCart();
+      showToast('success', `"${cat.nama}" ditambahkan ke daftar (${cart.size} item).`);
+      return true;
+    }
+
+    function addBlankCartRow() {
+      const q = getQuotaState();
+      const limit = q.selected ? q.sisa : maxPinjamAktif;
+      if (q.selected && q.sisa === 0) {
+        showToast('error', `Kuota peminjam sudah penuh (${q.aktif}/${maxPinjamAktif} aktif).`);
+        return;
+      }
+      if (cart.size >= limit) {
+        showToast(
+          'warning',
+          q.selected
+            ? `Sisa kuota peminjam hanya ${q.sisa} transaksi (${q.aktif}/${maxPinjamAktif} sedang aktif).`
+            : `Maksimal ${maxPinjamAktif} jenis alat dalam 1 pengajuan.`
+        );
+        return;
+      }
+      const key = `row-${nextCartKey++}`;
+      cart.set(key, {
+        id_alat: '',
+        id_unit: '',
+        nama: '',
+        kode: '',
+        stok: 0,
+        jumlah: 1,
+      });
+      renderCart();
+      cartContainer?.querySelector(`[data-cart-select="${key}"]`)?.focus();
     }
 
     async function lookupCode(rawCode) {
@@ -194,12 +498,24 @@ window.RplInv = (() => {
         } else if (Number(item.stok) <= 0) {
           showToast('warning', `${item.nama_alat} ditemukan, tetapi stok tersedia saat ini 0.`);
         } else {
-          const unitInfo = unit ? ` · Unit ${unit.kode_aset}` : '';
-          showToast('success', `Ditemukan: ${item.nama_alat}${unitInfo} (Stok: ${item.stok})`);
           if (jumlahInput) {
             jumlahInput.max = String(item.stok);
             if (unit) jumlahInput.value = '1';
             else if (Number(jumlahInput.value) < 1) jumlahInput.value = '1';
+          }
+          if (autoAddOnScan?.checked) {
+            const added = addItemToCart({
+              id_alat: item.id_alat,
+              id_unit: unit ? unit.id_unit : '',
+              jumlah: 1,
+            });
+            if (added) {
+              scanInput.value = '';
+              scanInput.focus();
+            }
+          } else {
+            const unitInfo = unit ? ` · Unit ${unit.kode_aset}` : '';
+            showToast('success', `Ditemukan: ${item.nama_alat}${unitInfo} (Stok: ${item.stok})`);
           }
         }
       } catch (err) {
@@ -300,8 +616,170 @@ window.RplInv = (() => {
       renderFound(item, null);
       if (jumlahInput && Number(item.stok) > 0) {
         jumlahInput.max = String(item.stok);
+        if (Number(jumlahInput.value) < 1 || Number(jumlahInput.value) > Number(item.stok)) {
+          jumlahInput.value = '1';
+        }
       }
     });
+
+    selectUser?.addEventListener('change', updateQuotaUI);
+
+    addPickerBtn?.addEventListener('click', () => {
+      if (!selectAlat.value) {
+        showToast('warning', 'Pilih model alat terlebih dahulu atau scan QR/barcode.');
+        selectAlat.focus();
+        return;
+      }
+      const added = addItemToCart({
+        id_alat: selectAlat.value,
+        id_unit: selectUnit ? selectUnit.value : '',
+        jumlah: jumlahInput ? Number(jumlahInput.value) : 1,
+      });
+      if (added) {
+        selectAlat.value = '';
+        if (selectUnit) selectUnit.innerHTML = '<option value="">-- Opsional: Pilih Unit Fisik --</option>';
+        if (jumlahInput) jumlahInput.value = '1';
+      }
+    });
+
+    addBlankBtn?.addEventListener('click', addBlankCartRow);
+
+    cartContainer?.addEventListener('change', (ev) => {
+      const alatSel = ev.target.closest('[data-cart-select]');
+      if (alatSel) {
+        const key = alatSel.dataset.cartSelect;
+        const entry = cart.get(key);
+        if (!entry) return;
+
+        if (!alatSel.value) {
+          entry.id_alat = '';
+          entry.id_unit = '';
+          entry.nama = '';
+          entry.kode = '';
+          entry.stok = 0;
+          entry.jumlah = 1;
+          renderCart();
+          return;
+        }
+
+        const duplicate = [...cart.entries()].some(
+          ([otherKey, otherItem]) => otherKey !== key && otherItem.id_alat === alatSel.value
+        );
+        if (duplicate) {
+          showToast('warning', 'Jenis alat tersebut sudah ada di daftar. Ubah jumlah pada baris yang sudah ada.');
+          alatSel.value = entry.id_alat;
+          return;
+        }
+
+        const cat = findCatalogItem(alatSel.value);
+        if (!cat || Number(cat.stok) < 1) {
+          showToast('warning', 'Alat tidak tersedia / stok 0.');
+          alatSel.value = entry.id_alat;
+          return;
+        }
+
+        entry.id_alat = String(cat.id);
+        entry.id_unit = '';
+        entry.nama = cat.nama;
+        entry.kode = cat.kode;
+        entry.stok = Number(cat.stok);
+        entry.jumlah = Math.min(Math.max(1, entry.jumlah), entry.stok);
+        renderCart();
+        return;
+      }
+
+      const unitSel = ev.target.closest('[data-cart-unit]');
+      if (unitSel) {
+        const key = unitSel.dataset.cartUnit;
+        const entry = cart.get(key);
+        if (!entry) return;
+        if (unitSel.value) {
+          const dupUnit = [...cart.entries()].some(
+            ([otherKey, otherItem]) => otherKey !== key && otherItem.id_unit === unitSel.value
+          );
+          if (dupUnit) {
+            showToast('warning', 'Unit fisik tersebut sudah dipilih pada baris lain.');
+            unitSel.value = entry.id_unit;
+            return;
+          }
+        }
+        entry.id_unit = unitSel.value;
+      }
+    });
+
+    cartContainer?.addEventListener('input', (ev) => {
+      const qtyInp = ev.target.closest('[data-cart-qty]');
+      if (!qtyInp) return;
+      const entry = cart.get(qtyInp.dataset.cartQty);
+      if (!entry) return;
+      const val = Number(qtyInp.value);
+      if (!Number.isInteger(val) || val < 1) return;
+      entry.jumlah = entry.stok > 0 ? Math.min(val, entry.stok) : val;
+    });
+
+    cartContainer?.addEventListener('click', (ev) => {
+      const delBtn = ev.target.closest('[data-remove-cart]');
+      if (!delBtn) return;
+      cart.delete(delBtn.dataset.removeCart);
+      renderCart();
+    });
+
+    form?.addEventListener('submit', (ev) => {
+      const q = getQuotaState();
+      if (allowSelectUser && !q.selected) {
+        ev.preventDefault();
+        showToast('error', 'Pilih peminjam terlebih dahulu.');
+        selectUser?.focus();
+        return;
+      }
+
+      if (tglPinjamInput?.value && tglKembaliInput?.value && tglKembaliInput.value < tglPinjamInput.value) {
+        ev.preventDefault();
+        showToast('error', 'Tanggal rencana kembali tidak boleh lebih awal dari tanggal pinjam.');
+        tglKembaliInput.focus();
+        return;
+      }
+
+      if (cart.size === 0 && selectAlat.value) {
+        const ok = addItemToCart({
+          id_alat: selectAlat.value,
+          id_unit: selectUnit ? selectUnit.value : '',
+          jumlah: jumlahInput ? Number(jumlahInput.value) : 1,
+        });
+        if (!ok) {
+          ev.preventDefault();
+          return;
+        }
+      }
+
+      const entries = [...cart.values()];
+      const validEntries = entries.filter((item) => item.id_alat !== '');
+      if (validEntries.length === 0) {
+        ev.preventDefault();
+        showToast('error', 'Tambahkan minimal 1 jenis alat ke daftar peminjaman.');
+        return;
+      }
+      if (validEntries.length !== entries.length) {
+        ev.preventDefault();
+        showToast('error', 'Lengkapi pilihan alat pada baris yang masih kosong atau hapus baris kosong tersebut.');
+        return;
+      }
+      if (q.selected && validEntries.length > q.sisa) {
+        ev.preventDefault();
+        showToast('error', `Jumlah jenis alat (${validEntries.length}) melebihi sisa kuota peminjam (${q.sisa} dari maks. ${maxPinjamAktif} aktif).`);
+        return;
+      }
+      for (const item of validEntries) {
+        if (!Number.isInteger(item.jumlah) || item.jumlah < 1 || item.jumlah > item.stok) {
+          ev.preventDefault();
+          showToast('error', `Jumlah untuk "${item.nama}" harus antara 1 dan ${item.stok}.`);
+          return;
+        }
+      }
+    });
+
+    updateQuotaUI();
+    renderCart();
 
     // Opsional: Scan lewat kamera browser (html5-qrcode)
     async function stopCamera() {
@@ -356,7 +834,7 @@ window.RplInv = (() => {
       }
     });
 
-    return { lookupCode, stopCamera };
+    return { lookupCode, stopCamera, addItemToCart };
   }
 
   /**

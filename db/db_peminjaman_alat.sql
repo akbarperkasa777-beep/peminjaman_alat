@@ -141,7 +141,7 @@ END$$
 --
 -- Fungsi
 --
-CREATE DEFINER=`root`@`localhost` FUNCTION `fn_hitung_denda` (`p_rencana` DATE, `p_kembali` DATE, `p_jumlah` INT) RETURNS DECIMAL(10,2) DETERMINISTIC BEGIN
+CREATE FUNCTION `fn_hitung_denda` (`p_rencana` DATE, `p_kembali` DATE, `p_jumlah` INT) RETURNS DECIMAL(10,2) DETERMINISTIC BEGIN
   DECLARE v_selisih_hari INT;
   SET v_selisih_hari = DATEDIFF(p_kembali, p_rencana);
 
@@ -152,7 +152,7 @@ CREATE DEFINER=`root`@`localhost` FUNCTION `fn_hitung_denda` (`p_rencana` DATE, 
   END IF;
 END$$
 
-CREATE DEFINER=`root`@`localhost` FUNCTION `fn_pinjam_aktif` (`p_id_user` INT) RETURNS INT(11) READS SQL DATA BEGIN
+CREATE FUNCTION `fn_pinjam_aktif` (`p_id_user` INT) RETURNS INT(11) READS SQL DATA BEGIN
   DECLARE v_jumlah_aktif INT;
 
   SELECT COUNT(*) INTO v_jumlah_aktif
@@ -280,6 +280,7 @@ CREATE TABLE `peminjaman` (
   `id_user` int(11) NOT NULL,
   `id_alat` int(11) NOT NULL,
   `id_petugas` int(11) DEFAULT NULL,
+  `id_pengajuan` int(11) DEFAULT NULL,
   `jumlah` int(11) NOT NULL DEFAULT 1,
   `tgl_pengajuan` datetime NOT NULL DEFAULT current_timestamp(),
   `tgl_pinjam` date NOT NULL,
@@ -287,6 +288,16 @@ CREATE TABLE `peminjaman` (
   `status` enum('menunggu','disetujui','ditolak','dikembalikan') NOT NULL DEFAULT 'menunggu',
   `catatan` varchar(255) DEFAULT NULL
 ) ;
+
+CREATE TABLE `peminjaman_pengajuan` (
+  `id_pengajuan` int(11) NOT NULL AUTO_INCREMENT,
+  `id_user` int(11) NOT NULL,
+  `tgl_pengajuan` datetime NOT NULL DEFAULT current_timestamp(),
+  `tgl_pinjam` date NOT NULL,
+  `tgl_kembali_rencana` date NOT NULL,
+  PRIMARY KEY (`id_pengajuan`),
+  KEY `idx_pengajuan_user` (`id_user`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
 -- Dumping data untuk tabel `peminjaman`
@@ -337,12 +348,31 @@ DELIMITER ;
 CREATE TABLE `pengembalian` (
   `id_pengembalian` int(11) NOT NULL,
   `id_peminjaman` int(11) NOT NULL,
-  `id_petugas` int(11) NOT NULL,
+  `id_petugas` int(11) DEFAULT NULL,
   `tgl_kembali` date NOT NULL,
   `kondisi_kembali` enum('baik','rusak ringan','rusak berat') NOT NULL DEFAULT 'baik',
   `hari_terlambat` int(11) NOT NULL DEFAULT 0,
   `denda` decimal(10,2) NOT NULL DEFAULT 0.00,
   `catatan` varchar(255) DEFAULT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE `pengembalian_pengajuan` (
+  `id_pengembalian_pengajuan` int(11) NOT NULL AUTO_INCREMENT,
+  `id_peminjaman` int(11) NOT NULL,
+  `id_user` int(11) NOT NULL,
+  `tgl_kembali` date NOT NULL,
+  `kondisi_kembali` enum('baik','rusak ringan','rusak berat') NOT NULL DEFAULT 'baik',
+  `status` enum('menunggu','disetujui','ditolak') NOT NULL DEFAULT 'menunggu',
+  `hari_terlambat` int(11) NOT NULL DEFAULT 0,
+  `denda` decimal(10,2) NOT NULL DEFAULT 0.00,
+  `catatan_penolakan` varchar(255) DEFAULT NULL,
+  `id_petugas` int(11) DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `processed_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id_pengembalian_pengajuan`),
+  UNIQUE KEY `uq_pengembalian_pengajuan_peminjaman` (`id_peminjaman`),
+  KEY `idx_pengembalian_pengajuan_status` (`status`),
+  KEY `idx_pengembalian_pengajuan_user` (`id_user`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 --
@@ -495,6 +525,7 @@ ALTER TABLE `peminjaman`
   ADD KEY `fk_pinjam_user` (`id_user`),
   ADD KEY `fk_pinjam_alat` (`id_alat`),
   ADD KEY `fk_pinjam_petugas` (`id_petugas`),
+  ADD KEY `idx_peminjaman_pengajuan` (`id_pengajuan`),
   ADD KEY `idx_peminjaman_status` (`status`);
 
 --
@@ -504,6 +535,9 @@ ALTER TABLE `pengembalian`
   ADD PRIMARY KEY (`id_pengembalian`),
   ADD UNIQUE KEY `uq_kembali_peminjaman` (`id_peminjaman`),
   ADD KEY `fk_kembali_petugas` (`id_petugas`);
+
+ALTER TABLE `pengembalian_pengajuan`
+  ADD KEY `idx_pengembalian_pengajuan_created` (`created_at`);
 
 --
 -- Indeks untuk tabel `users`
@@ -574,7 +608,11 @@ ALTER TABLE `log_aktivitas`
 ALTER TABLE `peminjaman`
   ADD CONSTRAINT `fk_pinjam_alat` FOREIGN KEY (`id_alat`) REFERENCES `alat` (`id_alat`) ON UPDATE CASCADE,
   ADD CONSTRAINT `fk_pinjam_petugas` FOREIGN KEY (`id_petugas`) REFERENCES `users` (`id_user`) ON DELETE SET NULL ON UPDATE CASCADE,
-  ADD CONSTRAINT `fk_pinjam_user` FOREIGN KEY (`id_user`) REFERENCES `users` (`id_user`) ON UPDATE CASCADE;
+  ADD CONSTRAINT `fk_pinjam_user` FOREIGN KEY (`id_user`) REFERENCES `users` (`id_user`) ON UPDATE CASCADE,
+  ADD CONSTRAINT `fk_peminjaman_pengajuan` FOREIGN KEY (`id_pengajuan`) REFERENCES `peminjaman_pengajuan` (`id_pengajuan`) ON DELETE SET NULL ON UPDATE CASCADE;
+
+ALTER TABLE `peminjaman_pengajuan`
+  ADD CONSTRAINT `fk_pengajuan_user` FOREIGN KEY (`id_user`) REFERENCES `users` (`id_user`) ON DELETE CASCADE ON UPDATE CASCADE;
 
 --
 -- Ketidakleluasaan untuk tabel `pengembalian`
@@ -582,6 +620,11 @@ ALTER TABLE `peminjaman`
 ALTER TABLE `pengembalian`
   ADD CONSTRAINT `fk_kembali_petugas` FOREIGN KEY (`id_petugas`) REFERENCES `users` (`id_user`) ON UPDATE CASCADE,
   ADD CONSTRAINT `fk_kembali_pinjam` FOREIGN KEY (`id_peminjaman`) REFERENCES `peminjaman` (`id_peminjaman`) ON UPDATE CASCADE;
+
+ALTER TABLE `pengembalian_pengajuan`
+  ADD CONSTRAINT `fk_pengembalian_pengajuan_peminjaman` FOREIGN KEY (`id_peminjaman`) REFERENCES `peminjaman` (`id_peminjaman`) ON DELETE CASCADE ON UPDATE CASCADE,
+  ADD CONSTRAINT `fk_pengembalian_pengajuan_user` FOREIGN KEY (`id_user`) REFERENCES `users` (`id_user`) ON DELETE CASCADE ON UPDATE CASCADE,
+  ADD CONSTRAINT `fk_pengembalian_pengajuan_petugas` FOREIGN KEY (`id_petugas`) REFERENCES `users` (`id_user`) ON DELETE SET NULL ON UPDATE CASCADE;
 COMMIT;
 
 /*!40101 SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT */;

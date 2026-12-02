@@ -1,6 +1,6 @@
 <?php
 /**
- * Autentikasi, Session Guard, CSRF & Verifikasi Password (Khusus Role Admin)
+ * Autentikasi, Session Guard, CSRF & Verifikasi Password berbasis role
  */
 
 declare(strict_types=1);
@@ -88,11 +88,16 @@ function verifyPasswordCompat(string $plainPassword, string $storedHash): bool
 }
 
 /**
- * Mengembalikan URL dashboard default (khusus admin).
+ * Mengembalikan halaman awal sesuai role setelah login.
  */
 function dashboardPathForRole(string $role): string
 {
-    return $role === 'admin' ? 'admin/index.php' : 'auth/login.php';
+    return match ($role) {
+        'admin' => 'admin/index.php',
+        'petugas' => 'petugas/index.php',
+        'peminjam' => 'peminjam/dashboard.php',
+        default => 'auth/login.php',
+    };
 }
 
 /**
@@ -106,7 +111,7 @@ function currentUser(): ?array
 }
 
 /**
- * Melakukan proses login user (validasi username, password, status = 'aktif', dan role = 'admin').
+ * Melakukan proses login user aktif dengan hash password yang valid.
  */
 function attemptLogin(string $username, string $password): array
 {
@@ -134,20 +139,6 @@ function attemptLogin(string $username, string $password): array
         return ['ok' => false, 'message' => 'Username atau password tidak sesuai.'];
     }
 
-    // Role Guard pada saat login: hanya role 'admin' yang diizinkan masuk ke area admin
-    if ($user['role'] !== 'admin') {
-        catatLog(
-            $pdo,
-            (int) $user['id_user'],
-            'AKSES LOGIN DITOLAK',
-            'Percobaan login ke area admin oleh user ' . $user['username'] . ' (role: ' . $user['role'] . ')'
-        );
-        return [
-            'ok'      => false,
-            'message' => "Akses ditolak: Akun @{$user['username']} memiliki role \"{$user['role']}\". Hanya role \"admin\" yang dapat masuk ke area Admin.",
-        ];
-    }
-
     session_regenerate_id(true);
     $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     $_SESSION['user'] = [
@@ -163,7 +154,7 @@ function attemptLogin(string $username, string $password): array
         $pdo,
         (int) $user['id_user'],
         'LOGIN SISTEM',
-        'Administrator ' . $user['username'] . ' berhasil masuk ke sistem'
+        ucfirst($user['role']) . ' ' . $user['username'] . ' berhasil masuk ke sistem'
     );
 
     return ['ok' => true, 'user' => $_SESSION['user']];
@@ -178,20 +169,45 @@ function requireAuth(): array
     $sessionUser = currentUser();
 
     if (!$sessionUser) {
-        setFlash('warning', 'Silakan login terlebih dahulu sebagai Administrator.');
+        setFlash('warning', 'Silakan login terlebih dahulu.');
         redirect('auth/login.php');
     }
 
     // Sinkronkan status & role terbaru dari database agar penonaktifan/perubahan role langsung berlaku
     $pdo = getDB();
-    $stmt = $pdo->prepare(
-        'SELECT id_user, nama_lengkap, username, role, no_telp, status
-         FROM users
-         WHERE id_user = ?
-         LIMIT 1'
-    );
-    $stmt->execute([(int) $sessionUser['id_user']]);
-    $freshUser = $stmt->fetch();
+    $allowEmptyAdminRecovery = defined('ALLOW_EMPTY_DB_ADMIN_RECOVERY')
+        && ALLOW_EMPTY_DB_ADMIN_RECOVERY === true
+        && (($sessionUser['role'] ?? '') === 'admin');
+
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT id_user, nama_lengkap, username, role, no_telp, status
+             FROM users
+             WHERE id_user = ?
+             LIMIT 1'
+        );
+        $stmt->execute([(int) $sessionUser['id_user']]);
+        $freshUser = $stmt->fetch();
+    } catch (PDOException $e) {
+        $isMissingUsersTable = ((int) ($e->errorInfo[1] ?? 0) === 1146) || ($e->getCode() === '42S02');
+        if ($allowEmptyAdminRecovery && $isMissingUsersTable) {
+            $GLOBALS['rplInvDatabaseRecoveryEmpty'] = true;
+            return $sessionUser;
+        }
+        throw $e;
+    }
+
+    if (!$freshUser && $allowEmptyAdminRecovery) {
+        try {
+            $userCount = (int) $pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
+            if ($userCount === 0) {
+                $GLOBALS['rplInvDatabaseRecoveryEmpty'] = true;
+                return $sessionUser;
+            }
+        } catch (Throwable) {
+            // Biarkan jatuh ke invalidasi normal di bawah
+        }
+    }
 
     if (!$freshUser || $freshUser['status'] !== 'aktif') {
         $_SESSION = [];
@@ -214,7 +230,7 @@ function requireAuth(): array
 }
 
 /**
- * Role guard untuk membatasi akses halaman berdasarkan role yang diizinkan (default: admin).
+ * Role guard untuk membatasi akses halaman berdasarkan role yang diizinkan.
  *
  * @param string|array<int, string> $allowedRoles
  */
@@ -225,7 +241,7 @@ function requireRole(string|array $allowedRoles = 'admin'): array
 
     if (!in_array($user['role'], $allowed, true)) {
         http_response_code(403);
-        $logoutUrl = url('auth/logout.php');
+        $dashboardUrl = url(dashboardPathForRole((string) $user['role']));
         ?>
         <!DOCTYPE html>
         <html lang="id">
@@ -233,6 +249,8 @@ function requireRole(string|array $allowedRoles = 'admin'): array
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>403 Akses Ditolak - <?= e(APP_NAME) ?></title>
+            <link rel="icon" type="image/jpeg" href="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>">
+            <link rel="shortcut icon" type="image/jpeg" href="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>">
             <script src="https://cdn.tailwindcss.com"></script>
         </head>
         <body class="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-800">
@@ -243,13 +261,13 @@ function requireRole(string|array $allowedRoles = 'admin'): array
                     </svg>
                 </div>
                 <span class="inline-block rounded-full bg-rose-100 px-3 py-1 text-xs font-semibold text-rose-700 mb-3">HTTP 403 · Akses Ditolak</span>
-                <h1 class="text-xl font-bold text-slate-900 mb-2">Area Khusus Administrator</h1>
+                <h1 class="text-xl font-bold text-slate-900 mb-2">Akses Tidak Diizinkan</h1>
                 <p class="text-sm text-slate-600 mb-6">
                     Akun Anda (<code><?= e($user['username']) ?></code>) memiliki role <strong><?= e(ucfirst($user['role'])) ?></strong>.
-                    Hanya user dengan role <strong>Admin</strong> yang diizinkan mengakses area ini.
+                    Role tersebut tidak diizinkan membuka halaman ini.
                 </p>
-                <a href="<?= e($logoutUrl) ?>" class="inline-flex items-center justify-center rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 transition">
-                    Kembali ke Halaman Login
+                <a href="<?= e($dashboardUrl) ?>" class="inline-flex items-center justify-center rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 transition">
+                    Kembali ke Beranda Akun
                 </a>
             </div>
         </body>

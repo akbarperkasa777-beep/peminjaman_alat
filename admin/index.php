@@ -29,11 +29,28 @@ $pinjamStats = $pdo->query(
         SUM(CASE WHEN status IN ('menunggu','disetujui') THEN 1 ELSE 0 END) AS aktif
      FROM peminjaman"
 )->fetch();
+$pendingReturnCount = (int) $pdo->query(
+    'SELECT COUNT(*)
+     FROM pengembalian_pengajuan r
+     JOIN peminjaman p ON p.id_peminjaman = r.id_peminjaman
+     WHERE r.status = "menunggu" AND p.status = "disetujui"'
+)->fetchColumn();
 
-// Total Denda Terkumpul
-$dendaStats = $pdo->query(
-    'SELECT COALESCE(SUM(denda), 0) AS total_denda, COUNT(*) AS total_pengembalian FROM pengembalian'
-)->fetch();
+$dendaFunctionWarning = null;
+try {
+    $dendaStats = $pdo->query(
+        'SELECT COALESCE(SUM(fn_hitung_denda(p.tgl_kembali_rencana, pg.tgl_kembali, p.jumlah)), 0) AS total_denda,
+                COUNT(*) AS total_pengembalian
+         FROM pengembalian pg
+         JOIN peminjaman p ON p.id_peminjaman = pg.id_peminjaman'
+    )->fetch();
+} catch (PDOException $e) {
+    if (!isMissingDatabaseRoutine($e, 'fn_hitung_denda')) {
+        throw $e;
+    }
+    $dendaStats = ['total_denda' => 0, 'total_pengembalian' => 0];
+    $dendaFunctionWarning = 'Function fn_hitung_denda belum terpasang. Jalankan db/install_fn_hitung_denda.sql pada database db_peminjaman_alat; perhitungan denda tidak dialihkan ke PHP.';
+}
 
 // Jumlah Pengguna
 $userStats = $pdo->query(
@@ -54,18 +71,27 @@ foreach ($kondisiRows as $kr) {
 }
 
 // Pinjaman disetujui yang melewati batas rencana kembali
-$overdueLoans = $pdo->query(
-    "SELECT p.id_peminjaman, u.nama_lengkap, a.nama_alat, a.kode_alat, p.jumlah,
-            p.tgl_kembali_rencana,
-            DATEDIFF(CURDATE(), p.tgl_kembali_rencana) AS hari_terlambat,
-            fn_hitung_denda(p.tgl_kembali_rencana, CURDATE(), p.jumlah) AS estimasi_denda
-     FROM peminjaman p
-     JOIN users u ON p.id_user = u.id_user
-     JOIN alat a ON p.id_alat = a.id_alat
-     WHERE p.status = 'disetujui' AND p.tgl_kembali_rencana < CURDATE()
-     ORDER BY p.tgl_kembali_rencana ASC
-     LIMIT 5"
-)->fetchAll();
+try {
+    $overdueLoans = $pdo->query(
+        "SELECT p.id_peminjaman, u.nama_lengkap, a.nama_alat, a.kode_alat, p.jumlah,
+                p.tgl_kembali_rencana,
+                DATEDIFF(CURDATE(), p.tgl_kembali_rencana) AS hari_terlambat,
+                fn_hitung_denda(p.tgl_kembali_rencana, CURDATE(), p.jumlah) AS estimasi_denda
+         FROM peminjaman p
+         JOIN users u ON p.id_user = u.id_user
+         JOIN alat a ON p.id_alat = a.id_alat
+         WHERE p.status = 'disetujui' AND p.tgl_kembali_rencana < CURDATE()
+         ORDER BY p.tgl_kembali_rencana ASC
+         LIMIT 5"
+    )->fetchAll();
+} catch (PDOException $e) {
+    if (!isMissingDatabaseRoutine($e, 'fn_hitung_denda')) {
+        throw $e;
+    }
+
+    $overdueLoans = [];
+    $dendaFunctionWarning ??= 'Function fn_hitung_denda belum terpasang. Jalankan db/install_fn_hitung_denda.sql pada database db_peminjaman_alat; perhitungan denda tidak dialihkan ke PHP.';
+}
 
 // Feed Log Aktivitas Terbaru
 $recentLogs = $pdo->query(
@@ -90,8 +116,14 @@ require __DIR__ . '/../partials/header.php';
 require __DIR__ . '/../partials/sidebar.php';
 ?>
 
+<?php if ($dendaFunctionWarning !== null): ?>
+    <div class="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+        <?= e($dendaFunctionWarning) ?>
+    </div>
+<?php endif; ?>
+
 <!-- Kartu Metrik Real-Time -->
-<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4 mb-6">
     <!-- Total Alat & Stok -->
     <div class="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs hover:shadow-md transition">
         <div class="flex items-start justify-between gap-3">
@@ -129,6 +161,12 @@ require __DIR__ . '/../partials/sidebar.php';
             <span class="text-sky-600 font-semibold">Disetujui: <?= (int) ($pinjamStats['disetujui'] ?? 0) ?></span>
         </div>
     </div>
+
+    <a href="<?= e(url('admin/pengembalian.php')) ?>" class="rounded-2xl bg-white border border-amber-200 p-5 shadow-xs hover:shadow-md transition">
+        <p class="text-xs font-semibold uppercase tracking-wider text-amber-700">Pengembalian Mandiri Menunggu</p>
+        <p class="mt-2 text-2xl font-extrabold text-slate-900"><?= $pendingReturnCount ?> <span class="text-sm font-semibold text-slate-500">Pengajuan</span></p>
+        <div class="mt-4 border-t border-slate-100 pt-3 text-xs font-semibold text-indigo-600">Periksa & setujui &rarr;</div>
+    </a>
 
     <!-- Total Denda Terkumpul -->
     <div class="rounded-2xl bg-white border border-slate-200/80 p-5 shadow-xs hover:shadow-md transition">
@@ -177,7 +215,7 @@ require __DIR__ . '/../partials/sidebar.php';
                 </span>
                 <div>
                     <h2 class="text-sm font-bold text-rose-900">Peringatan Peminjaman Melewati Batas Kembali</h2>
-                    <p class="text-xs text-rose-700">Denda berjalan otomatis dihitung Rp 2.000/hari/unit oleh <code class="font-mono-code">fn_hitung_denda</code>.</p>
+                    <p class="text-xs text-rose-700">Denda berjalan dihitung oleh function database fn_hitung_denda (Rp 2.000/hari/unit).</p>
                 </div>
             </div>
             <a href="<?= e(url('admin/pengembalian.php')) ?>" class="rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white transition">

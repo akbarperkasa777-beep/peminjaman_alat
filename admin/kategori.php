@@ -6,6 +6,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/aset_service.php';
 
 $user = requireRole('admin');
 $pdo  = getDB();
@@ -103,6 +104,8 @@ $kategoriList = $pdo->query(
      ORDER BY k.nama_kategori ASC'
 )->fetchAll();
 
+$prefixOptions = fetchActivePrefixMap($pdo);
+
 $pageTitle    = 'Kategori Alat & Warna Label';
 $pageSubtitle = 'Kelompok peralatan laboratorium, kode kategori aset, dan strip warna stiker QR';
 $activeMenu   = 'kategori';
@@ -193,10 +196,10 @@ require __DIR__ . '/../partials/sidebar.php';
 
 <!-- Modal Kategori -->
 <div id="kategoriModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+    <div class="modal-scroll-panel bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
             <h3 id="kategoriModalTitle" class="text-base font-bold text-slate-900">Tambah Kategori</h3>
-            <button type="button" onclick="window.RplInv.closeModal('kategoriModal')" class="text-slate-400 hover:text-slate-600 p-1">
+            <button type="button" onclick="window.RplInv.closeModal('kategoriModal')" class="inline-flex h-11 w-11 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -210,10 +213,15 @@ require __DIR__ . '/../partials/sidebar.php';
                 <input type="text" name="nama_kategori" id="katNama" required maxlength="50" placeholder="Contoh: Komputer, Jaringan..." class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none">
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 mb-1">Kode Prefix Default</label>
-                    <input type="text" name="kode_kategori" id="katKode" maxlength="10" placeholder="PC / RTR / MTR" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-code uppercase focus:border-indigo-500 outline-none">
+                    <input type="text" name="kode_kategori" id="katKode" list="prefixMasterDatalist" maxlength="10" placeholder="PC / RTR / PRBT" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-mono-code uppercase focus:border-indigo-500 outline-none">
+                    <datalist id="prefixMasterDatalist">
+                        <?php foreach ($prefixOptions as $pfx => $desc): ?>
+                            <option value="<?= e($pfx) ?>"><?= e($pfx) ?> — <?= e($desc) ?></option>
+                        <?php endforeach; ?>
+                    </datalist>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-700 mb-1">Warna Strip Stiker</label>
@@ -230,8 +238,8 @@ require __DIR__ . '/../partials/sidebar.php';
             </div>
 
             <div class="pt-3 border-t border-slate-100 flex justify-end gap-2.5">
-                <button type="button" onclick="window.RplInv.closeModal('kategoriModal')" class="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-                <button type="submit" class="rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-sm font-semibold text-white">Simpan</button>
+                <button type="button" onclick="window.RplInv.closeModal('kategoriModal')" class="min-h-11 rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
+                <button type="submit" class="min-h-11 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-5 py-2 text-sm font-semibold text-white">Simpan</button>
             </div>
         </form>
     </div>

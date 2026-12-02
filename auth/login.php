@@ -1,6 +1,6 @@
 <?php
 /**
- * Halaman Login & Autentikasi (Khusus Role Admin)
+ * Halaman Login & Autentikasi Multi-role
  */
 
 declare(strict_types=1);
@@ -10,8 +10,8 @@ require_once __DIR__ . '/../includes/auth.php';
 startSecureSession();
 
 $existingUser = currentUser();
-if ($existingUser && ($existingUser['role'] ?? '') === 'admin') {
-    redirect('admin/index.php');
+if ($existingUser) {
+    redirect(dashboardPathForRole((string) ($existingUser['role'] ?? '')));
 }
 
 $error = '';
@@ -31,7 +31,7 @@ if (isPost()) {
             if ($result['ok']) {
                 $user = $result['user'];
                 setFlash('success', 'Selamat datang kembali, ' . $user['nama_lengkap'] . '!');
-                redirect('admin/index.php');
+                redirect(dashboardPathForRole((string) $user['role']));
             } else {
                 $error = $result['message'];
             }
@@ -40,13 +40,28 @@ if (isPost()) {
 }
 
 $flashes = getFlashes();
-$adminAccount = [
-    'role'     => 'Admin · Akses Penuh',
-    'badge'    => 'bg-indigo-100 text-indigo-700',
-    'username' => 'admin',
-    'password' => 'admin123',
-    'nama'     => 'Administrator',
-    'desc'     => 'Masuk ke Dashboard Admin untuk mengelola pengguna, kategori, inventaris alat, sirkulasi peminjaman, pengembalian, log aktivitas & cetak struk.',
+$testAccounts = [
+    [
+        'role' => 'Admin',
+        'badge' => 'bg-indigo-100 text-indigo-700',
+        'username' => 'admin',
+        'password' => 'admin123',
+        'nama' => 'Administrator Uji',
+    ],
+    [
+        'role' => 'Petugas',
+        'badge' => 'bg-cyan-100 text-cyan-800',
+        'username' => 'petugas',
+        'password' => 'petugas123',
+        'nama' => 'Petugas Uji',
+    ],
+    [
+        'role' => 'Peminjam',
+        'badge' => 'bg-emerald-100 text-emerald-800',
+        'username' => 'siswa',
+        'password' => 'siswa123',
+        'nama' => 'Peminjam Uji',
+    ],
 ];
 ?>
 <!DOCTYPE html>
@@ -54,7 +69,9 @@ $adminAccount = [
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Masuk Admin - <?= e(APP_FULL_NAME) ?></title>
+    <title>Masuk - <?= e(APP_FULL_NAME) ?></title>
+    <link rel="icon" type="image/jpeg" href="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>">
+    <link rel="shortcut icon" type="image/jpeg" href="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -80,20 +97,17 @@ $adminAccount = [
             <div class="lg:col-span-6 bg-white rounded-3xl shadow-2xl border border-slate-200/80 p-7 sm:p-10 flex flex-col justify-between">
                 <div>
                     <div class="flex items-center gap-3 mb-7">
-                        <div class="h-12 w-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-indigo-500/30">
-                            <i data-lucide="cpu" class="w-6 h-6"></i>
-                        </div>
-                        <div>
+                        <img src="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>" alt="Logo SMK PGRI 2 Ponorogo" class="h-12 w-12 shrink-0 rounded-2xl bg-white p-1 object-contain shadow-md">
+                        <div class="min-w-0">
                             <div class="flex items-center gap-2">
-                                <span class="text-xl font-extrabold tracking-tight text-slate-900"><?= e(APP_NAME) ?></span>
-                                <span class="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200">Panel Admin Lab RPL</span>
+                                <span class="text-base sm:text-lg font-extrabold leading-tight tracking-tight text-slate-900"><?= e(APP_NAME) ?></span>
                             </div>
-                            <p class="text-xs text-slate-500"><?= e(APP_SUBTITLE) ?></p>
+                            <p class="mt-1 text-xs text-slate-500"><?= e(INSTITUTION_NAME) ?></p>
                         </div>
                     </div>
 
-                    <h1 class="text-2xl font-bold text-slate-900 tracking-tight mb-1.5">Masuk Administrator</h1>
-                    <p class="text-sm text-slate-500 mb-6">Login dengan akun <code class="font-mono-code text-indigo-700 font-semibold">admin</code> untuk mengelola seluruh inventaris, sirkulasi peminjaman, pengembalian & struk.</p>
+                    <h1 class="text-2xl font-bold text-slate-900 tracking-tight mb-1.5">Masuk Sistem</h1>
+                    <p class="text-sm text-slate-500 mb-6">Masuk menggunakan akun yang tersedia sesuai role Anda.</p>
 
                     <?php foreach ($flashes as $flash): ?>
                         <?php
@@ -170,18 +184,23 @@ $adminAccount = [
                             class="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold py-3 px-4 text-sm shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 transition active:scale-[0.99]"
                         >
                             <i data-lucide="log-in" class="w-4 h-4"></i>
-                            <span>Masuk ke Area Admin</span>
+                            <span>Masuk ke Sistem</span>
                         </button>
                     </form>
+
+                    <div class="mt-4 text-center">
+                        <span class="text-sm text-slate-500">Belum punya akun peminjam?</span>
+                        <a href="<?= e(url('auth/register.php')) ?>" class="ml-1 text-sm font-bold text-indigo-700 hover:underline">Daftar sekarang</a>
+                    </div>
                 </div>
 
                 <div class="mt-7 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
                     <span>Database: <code class="font-mono-code text-slate-600">db_peminjaman_alat</code></span>
-                    <span>ASAS Ganjil XII RPL · PHP <?= e(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION) ?></span>
+                    <span>Identitas <?= e(APP_IDENTITY_CODE) ?> · PHP <?= e(PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION) ?></span>
                 </div>
             </div>
 
-            <!-- Panel Kanan: Info Akun Administrator -->
+            <!-- Panel Kanan: Info Akun Pengujian -->
             <div class="lg:col-span-6 bg-slate-900/90 backdrop-blur-xl rounded-3xl border border-slate-800 p-7 sm:p-8 text-slate-100 flex flex-col justify-between shadow-2xl">
                 <div>
                     <div class="flex items-center gap-3 mb-5">
@@ -189,52 +208,42 @@ $adminAccount = [
                             <i data-lucide="key-round" class="w-5 h-5"></i>
                         </span>
                         <div>
-                            <h2 class="text-base font-bold text-white">Info Akun Administrator</h2>
-                            <p class="text-xs text-slate-400">Klik kartu akun di bawah untuk mengisi form login secara otomatis</p>
+                            <h2 class="text-base font-bold text-white">Akun Pengujian</h2>
+                            <p class="text-xs text-slate-400">Klik kartu untuk mengisi form login secara otomatis</p>
                         </div>
                     </div>
 
-                    <div class="mb-6">
+                    <div class="mb-5 space-y-3">
+                        <?php foreach ($testAccounts as $testAccount): ?>
                         <button
                             type="button"
-                            onclick="fillDemoLogin('<?= e($adminAccount['username']) ?>', '<?= e($adminAccount['password']) ?>')"
-                            class="group w-full text-left rounded-2xl border border-slate-700/80 bg-gradient-to-br from-slate-800/90 to-slate-800/50 hover:border-indigo-500/70 hover:from-slate-800 hover:to-indigo-950/60 p-5 transition focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-lg"
+                            onclick="fillDemoLogin('<?= e($testAccount['username']) ?>', '<?= e($testAccount['password']) ?>')"
+                            class="group w-full text-left rounded-xl border border-slate-700/80 bg-slate-800/70 hover:border-indigo-500/70 hover:bg-indigo-950/50 p-4 transition focus:outline-none focus:ring-2 focus:ring-indigo-500"
                         >
-                            <div class="flex items-center justify-between gap-2 mb-3">
-                                <span class="inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold <?= $adminAccount['badge'] ?>">
-                                    <?= e($adminAccount['role']) ?>
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="inline-flex items-center rounded-md px-2.5 py-1 text-xs font-bold <?= e($testAccount['badge']) ?>">
+                                    <?= e($testAccount['role']) ?>
                                 </span>
-                                <span class="text-xs font-medium text-indigo-400 opacity-80 group-hover:opacity-100 transition flex items-center gap-1">
-                                    Isi form login <i data-lucide="arrow-up-left" class="w-3.5 h-3.5"></i>
+                                <span class="font-mono-code text-xs font-semibold text-cyan-300">
+                                    <?= e($testAccount['username']) ?> / <?= e($testAccount['password']) ?>
                                 </span>
                             </div>
-
-                            <div class="flex flex-wrap items-center justify-between gap-3">
-                                <div>
-                                    <div class="text-base font-bold text-white"><?= e($adminAccount['nama']) ?></div>
-                                    <p class="mt-1 text-xs leading-relaxed text-slate-300"><?= e($adminAccount['desc']) ?></p>
-                                </div>
-                            </div>
-
-                            <div class="mt-4 pt-3.5 border-t border-slate-700/70 flex flex-wrap items-center justify-between gap-2">
-                                <div class="text-xs text-slate-400">Kredensial Login:</div>
-                                <div class="font-mono-code text-xs sm:text-sm font-semibold text-cyan-300 bg-slate-950/70 px-3 py-1.5 rounded-lg border border-slate-700/80">
-                                    <?= e($adminAccount['username']) ?> <span class="text-slate-500">/</span> <?= e($adminAccount['password']) ?>
-                                </div>
-                            </div>
+                            <div class="mt-2 text-sm font-bold text-white"><?= e($testAccount['nama']) ?></div>
                         </button>
+                        <?php endforeach; ?>
                     </div>
+                    <p class="text-[11px] leading-relaxed text-amber-300">Akun dan password ini hanya untuk pengujian lokal. Ganti atau hapus sebelum aplikasi dipublikasikan.</p>
                 </div>
 
                 <div class="rounded-2xl bg-slate-950/70 border border-slate-800 p-4">
                     <div class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-2.5 flex items-center gap-1.5">
                         <i data-lucide="shield-check" class="w-4 h-4 text-emerald-400"></i>
-                        Keamanan & Aturan Bisnis RPL-INV
+                        Keamanan & Aturan Sistem STERIDA
                     </div>
                     <ul class="space-y-1.5 text-xs text-slate-300">
                         <li class="flex items-start gap-2">
                             <span class="mt-1 h-1.5 w-1.5 rounded-full bg-indigo-400 shrink-0"></span>
-                            <span>Hanya akun <code class="font-mono-code text-cyan-300">role = 'admin'</code> & <code class="font-mono-code text-cyan-300">status = 'aktif'</code> yang dapat masuk ke dashboard admin.</span>
+                            <span>Hanya akun <code class="font-mono-code text-cyan-300">role = 'admin'</code> yang dapat membuka dashboard admin.</span>
                         </li>
                         <li class="flex items-start gap-2">
                             <span class="mt-1 h-1.5 w-1.5 rounded-full bg-cyan-400 shrink-0"></span>
@@ -242,7 +251,7 @@ $adminAccount = [
                         </li>
                         <li class="flex items-start gap-2">
                             <span class="mt-1 h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                            <span>Operasional peminjaman, persetujuan, pengembalian, scan barcode & cetak struk terpusat di modul Admin.</span>
+                            <span>Petugas memiliki menu sirkulasi dan laporan; peminjam dapat mengajukan alat serta melihat riwayat miliknya.</span>
                         </li>
                     </ul>
                 </div>

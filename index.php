@@ -1,6 +1,6 @@
 <?php
 /**
- * Entry Point Aplikasi (Redirect ke Login atau Dashboard Admin)
+ * Entry point aplikasi (redirect ke login atau dashboard berdasarkan role)
  */
 
 declare(strict_types=1);
@@ -10,8 +10,8 @@ require_once __DIR__ . '/includes/auth.php';
 startSecureSession();
 $user = currentUser();
 
-if ($user && ($user['role'] ?? '') === 'admin') {
-    redirect('admin/index.php');
+if ($user) {
+    redirect(dashboardPathForRole((string) ($user['role'] ?? '')));
 }
 
 redirect('auth/login.php');

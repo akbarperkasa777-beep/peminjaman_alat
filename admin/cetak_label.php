@@ -255,10 +255,6 @@ require __DIR__ . '/../partials/sidebar.php';
             <i data-lucide="arrow-left" class="w-4 h-4"></i>
             <span>Model Alat</span>
         </a>
-        <a href="<?= e(url('admin/unit_alat.php')) ?>" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition">
-            <i data-lucide="boxes" class="w-4 h-4"></i>
-            <span>Daftar Unit Fisik</span>
-        </a>
     </div>
 
     <div class="flex flex-wrap items-center gap-2.5">
@@ -388,6 +384,7 @@ require __DIR__ . '/../partials/sidebar.php';
                     <div
                         class="model-picker-row px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition"
                         data-id-alat="<?= $idAlat ?>"
+                        data-kode-alat="<?= e($m['kode_alat']) ?>"
                         data-kategori="<?= e($m['nama_kategori']) ?>"
                         data-prefix="<?= e($prefix) ?>"
                         data-nama="<?= e($m['nama_alat']) ?>"
@@ -566,6 +563,7 @@ function buildStickerPlan() {
         if (!cb || !cb.checked) return;
 
         const idAlat = String(row.dataset.idAlat || '');
+        const kodeAlat = (row.dataset.kodeAlat || '').trim();
         const prefix = (row.dataset.prefix || 'PC').toUpperCase();
         const nama = row.dataset.nama || '';
         const warna = row.dataset.warna || '#2563eb';
@@ -583,6 +581,7 @@ function buildStickerPlan() {
         for (let i = 0; i < takeExisting; i++) {
             const u = dbUnits[i];
             resolvedUnits.push({
+                kode_alat: u.kode_alat || kodeAlat,
                 kode_aset: u.kode_aset,
                 nama_alat: u.nama_alat || nama,
                 meja: u.kode_meja || u.lokasi || defaultLokasi || 'LAB RPL',
@@ -604,6 +603,7 @@ function buildStickerPlan() {
                     ? `${defaultMejaBase}${String(takeExisting + m + 1).padStart(2, '0')}`
                     : (defaultLokasi || 'LAB RPL');
                 resolvedUnits.push({
+                    kode_alat: kodeAlat,
                     kode_aset: kodeAset,
                     nama_alat: nama,
                     meja: seqMeja,
@@ -733,6 +733,7 @@ function renderStickers() {
             for (let r = 0; r < identicalCopies; r++) {
                 totalStickers++;
                 const kodeSafe = escapeTxt(u.kode_aset);
+                const fullCodeLabel = escapeTxt(u.kode_alat ? `${u.kode_alat} - ${u.kode_aset}` : u.kode_aset);
                 const namaSafe = escapeTxt(u.nama_alat);
                 const mejaSafe = escapeTxt(u.meja);
                 const warnaSafe = escapeTxt(u.warna);
@@ -750,8 +751,8 @@ function renderStickers() {
                                     <svg class="barcode-1d" data-code="${kodeSafe}"></svg>
                                 </div>
                                 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:4px;">
-                                    <span style="font-size:8.5px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;white-space:nowrap;">${kodeSafe}</span>
-                                    <span style="font-size:6.5px;font-weight:700;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;">${namaSafe}</span>
+                                    <span style="font-size:7.2px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;white-space:nowrap;">${fullCodeLabel}</span>
+                                    <span style="font-size:6.2px;font-weight:700;color:#1e293b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right;">${namaSafe}</span>
                                 </div>
                             </div>
                         </div>
@@ -769,8 +770,8 @@ function renderStickers() {
                                     <svg class="barcode-1d" data-code="${kodeSafe}"></svg>
                                 </div>
                                 <div style="display:flex;justify-content:space-between;align-items:baseline;gap:2px;">
-                                    <span style="font-size:6.2px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;white-space:nowrap;">${kodeSafe}</span>
-                                    <span style="font-size:4.8px;font-weight:700;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${namaSafe}</span>
+                                    <span style="font-size:5.2px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;white-space:nowrap;">${fullCodeLabel}</span>
+                                    <span style="font-size:4.5px;font-weight:700;color:#334155;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${namaSafe}</span>
                                 </div>
                             </div>
                         </div>
@@ -785,12 +786,12 @@ function renderStickers() {
                                 <div class="barcode-flag-wrap">
                                     <svg class="barcode-1d" data-code="${kodeSafe}"></svg>
                                 </div>
-                                <div style="font-size:7.5px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;margin-top:0.8mm;line-height:1;">${kodeSafe}</div>
+                                <div style="font-size:6.2px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;margin-top:0.8mm;line-height:1;">${fullCodeLabel}</div>
                             </div>
                             <div class="flag-fold">-- lipat kabel --</div>
                             <div class="flag-half">
                                 <div style="font-size:4.8px;font-weight:800;color:#0f172a;line-height:1.1;">${escapeTxt(INSTITUTION)}</div>
-                                <div style="font-size:7.8px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;margin-top:0.8mm;">${kodeSafe}</div>
+                                <div style="font-size:6.4px;font-weight:900;font-family:'JetBrains Mono',monospace;color:#000000;margin-top:0.8mm;">${fullCodeLabel}</div>
                                 <div style="font-size:5.8px;font-weight:700;color:#1e293b;margin-top:0.8mm;line-height:1.15;max-width:100%;overflow:hidden;">${namaSafe}</div>
                                 <div style="font-size:5.2px;font-weight:700;color:#475569;font-family:'JetBrains Mono',monospace;margin-top:0.8mm;">${mejaSafe}</div>
                             </div>

@@ -60,6 +60,9 @@ declare(strict_types=1);
                         >
                             <td class="px-4 py-3.5 whitespace-nowrap">
                                 <div class="font-mono-code text-xs font-bold text-slate-900"><?= e($kodeTrx) ?></div>
+                                <?php if (!empty($row['id_pengajuan'])): ?>
+                                    <div class="font-mono-code text-[10px] text-indigo-600">APJ-<?= e(str_pad((string) $row['id_pengajuan'], 5, '0', STR_PAD_LEFT)) ?></div>
+                                <?php endif; ?>
                                 <div class="text-[11px] text-slate-400"><?= e(formatTanggal($row['tgl_pengajuan'], true)) ?></div>
                             </td>
                             <td class="px-4 py-3.5">

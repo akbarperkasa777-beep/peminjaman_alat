@@ -11,7 +11,11 @@ $totalTelat = count(array_filter($riwayatKembali, fn(array $r) => (int) $r['hari
 ?>
 
 <!-- Ringkasan Singkat -->
-<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+    <div class="rounded-2xl bg-white border border-amber-200 p-4">
+        <div class="text-xs font-semibold uppercase text-amber-700">Pengembalian Mandiri Menunggu</div>
+        <div class="mt-1 text-2xl font-extrabold text-slate-900"><?= count($pengajuanKembali) ?> <span class="text-xs font-medium text-slate-500">pengajuan</span></div>
+    </div>
     <div class="rounded-2xl bg-white border border-slate-200/80 p-4">
         <div class="text-xs font-semibold uppercase text-sky-600">Menunggu Dikembalikan</div>
         <div class="mt-1 text-2xl font-extrabold text-slate-900"><?= count($pinjamanAktif) ?> <span class="text-xs font-medium text-slate-500">transaksi</span></div>
@@ -31,7 +35,7 @@ $totalTelat = count(array_filter($riwayatKembali, fn(array $r) => (int) $r['hari
     <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-sky-50/40">
         <div>
             <h2 class="text-sm font-bold text-slate-900">Alat Sedang Dipinjam (Siap Proses Kembali)</h2>
-            <p class="text-xs text-slate-500">Pengembalian dieksekusi via <code class="font-mono-code">sp_proses_pengembalian</code> &amp; stok otomatis bertambah oleh <code class="font-mono-code">trg_pengembalian_ai</code></p>
+            <p class="text-xs text-slate-500">Pengembalian petugas memperbarui stok melalui <code class="font-mono-code">trg_pengembalian_ai</code>; pengembalian mandiri menunggu persetujuan di bawah.</p>
         </div>
         <div class="relative min-w-[240px]">
             <i data-lucide="scan-line" class="w-4 h-4 text-sky-600 absolute left-3 top-1/2 -translate-y-1/2"></i>
@@ -113,6 +117,72 @@ $totalTelat = count(array_filter($riwayatKembali, fn(array $r) => (int) $r['hari
                                     <a href="<?= e(url('struk.php?id=' . (int) $ak['id_peminjaman'])) ?>" class="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
                                         <i data-lucide="printer" class="w-3.5 h-3.5"></i>
                                     </a>
+                                </div>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Antrean pengembalian yang diajukan peminjam -->
+<div class="rounded-2xl bg-white border border-amber-200 shadow-xs overflow-hidden mb-6">
+    <div class="px-5 py-4 border-b border-amber-100 bg-amber-50/60">
+        <h2 class="text-sm font-bold text-slate-900">Pengajuan Pengembalian Mandiri</h2>
+        <p class="mt-1 text-xs text-slate-600">Periksa tanggal, kondisi barang, dan estimasi denda sebelum menyetujui. Stok baru berubah setelah disetujui.</p>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="w-full text-sm text-left">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                    <th class="px-4 py-3">Transaksi / Peminjam</th>
+                    <th class="px-4 py-3">Alat</th>
+                    <th class="px-4 py-3">Tanggal Kembali</th>
+                    <th class="px-4 py-3">Kondisi</th>
+                    <th class="px-4 py-3">Estimasi Denda</th>
+                    <th class="px-4 py-3 text-right">Tindakan</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+                <?php if (!$pengajuanKembali): ?>
+                    <tr><td colspan="6" class="px-5 py-8 text-center text-slate-400">Tidak ada pengajuan pengembalian mandiri yang menunggu.</td></tr>
+                <?php else: ?>
+                    <?php foreach ($pengajuanKembali as $request): ?>
+                        <tr>
+                            <td class="px-4 py-3">
+                                <div class="font-mono-code text-xs font-bold"><?= e(kodeTransaksi((int) $request['id_peminjaman'])) ?></div>
+                                <div class="text-xs text-slate-600"><?= e($request['peminjam']) ?> (@<?= e($request['peminjam_username']) ?>)</div>
+                            </td>
+                            <td class="px-4 py-3">
+                                <div class="font-semibold"><?= e($request['nama_alat']) ?> × <?= (int) $request['jumlah'] ?></div>
+                                <div class="text-xs text-slate-500"><?= e($request['barcode'] ?: $request['kode_alat']) ?></div>
+                            </td>
+                            <td class="px-4 py-3 text-xs">
+                                <div class="font-semibold"><?= e(formatTanggal($request['tgl_kembali'])) ?></div>
+                                <div class="text-slate-500">Rencana: <?= e(formatTanggal($request['tgl_kembali_rencana'])) ?></div>
+                            </td>
+                            <td class="px-4 py-3"><?= kondisiBadge($request['kondisi_kembali']) ?></td>
+                            <td class="px-4 py-3">
+                                <div class="font-semibold <?= (float) $request['denda'] > 0 ? 'text-rose-700' : 'text-emerald-700' ?>"><?= e(formatRupiah($request['denda'])) ?></div>
+                                <div class="text-xs text-slate-500"><?= (int) $request['hari_terlambat'] ?> hari terlambat</div>
+                            </td>
+                            <td class="px-4 py-3">
+                                <div class="flex flex-wrap justify-end gap-2">
+                                    <form method="POST" onsubmit="return confirm('Setujui pengembalian ini? Stok dan status transaksi akan diperbarui.');">
+                                        <?= csrfField() ?>
+                                        <input type="hidden" name="action" value="setujui_pengembalian">
+                                        <input type="hidden" name="id_pengembalian_pengajuan" value="<?= (int) $request['id_pengembalian_pengajuan'] ?>">
+                                        <button type="submit" class="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Setujui</button>
+                                    </form>
+                                    <form method="POST" class="flex flex-wrap justify-end gap-2" onsubmit="return confirm('Tolak pengajuan pengembalian ini? Peminjaman tetap aktif.');">
+                                        <?= csrfField() ?>
+                                        <input type="hidden" name="action" value="tolak_pengembalian">
+                                        <input type="hidden" name="id_pengembalian_pengajuan" value="<?= (int) $request['id_pengembalian_pengajuan'] ?>">
+                                        <input type="text" name="catatan_penolakan" required maxlength="255" placeholder="Alasan penolakan" aria-label="Alasan penolakan pengembalian" class="w-40 rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                                        <button type="submit" class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100">Tolak</button>
+                                    </form>
                                 </div>
                             </td>
                         </tr>

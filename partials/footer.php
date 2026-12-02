@@ -10,7 +10,7 @@ $flashes = getFlashes();
     </main>
 
     <footer class="no-print border-t border-slate-200/80 bg-white/60 px-6 py-3.5 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
-        <span>&copy; <?= date('Y') ?> <strong><?= e(APP_FULL_NAME) ?></strong> · Kode Soal RPL-INV</span>
+        <span>&copy; <?= date('Y') ?> <strong><?= e(APP_FULL_NAME) ?></strong> · <?= e(INSTITUTION_NAME) ?> · Identitas: <strong><?= e(APP_IDENTITY_CODE) ?></strong></span>
         <span>Denda keterlambatan: <strong><?= e(formatRupiah(DENDA_PER_HARI)) ?>/hari/unit</strong> · Maks. <strong><?= MAX_PINJAM_AKTIF ?></strong> pinjaman aktif</span>
     </footer>
 </div>

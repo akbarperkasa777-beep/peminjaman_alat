@@ -7,8 +7,10 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/auth.php';
 
-$user = requireRole('admin');
+$user = requireRole(['admin', 'petugas']);
 $pdo  = getDB();
+$circulationPath = $user['role'] === 'petugas' ? 'petugas/peminjaman.php' : 'admin/peminjaman.php';
+$returnPath = $user['role'] === 'petugas' ? 'petugas/pengembalian.php' : 'admin/pengembalian.php';
 
 $idPeminjaman   = (int) ($_GET['id'] ?? 0);
 $idPengembalian = (int) ($_GET['id_pengembalian'] ?? 0);
@@ -21,7 +23,7 @@ if ($idPeminjaman <= 0 && $idPengembalian > 0) {
 
 if ($idPeminjaman <= 0) {
     setFlash('error', 'ID transaksi struk tidak valid.');
-    redirect('admin/peminjaman.php');
+    redirect($circulationPath);
 }
 
 $stmt = $pdo->prepare(
@@ -31,8 +33,10 @@ $stmt = $pdo->prepare(
             a.kode_alat, a.barcode, a.nama_alat, a.kondisi AS kondisi_alat,
             k.nama_kategori,
             au.kode_aset, au.nomor_seri, au.lokasi AS unit_lokasi, au.kode_meja AS unit_meja,
-            pg.id_pengembalian, pg.tgl_kembali, pg.kondisi_kembali, pg.hari_terlambat, pg.denda, pg.catatan AS catatan_kembali,
-            pk.nama_lengkap AS petugas_kembali_nama
+            pg.id_pengembalian, pg.tgl_kembali, pg.kondisi_kembali, pg.hari_terlambat,
+            fn_hitung_denda(p.tgl_kembali_rencana, pg.tgl_kembali, p.jumlah) AS denda_hasil,
+            pg.catatan AS catatan_kembali,
+            COALESCE(pk.nama_lengkap, "Dikembalikan mandiri") AS petugas_kembali_nama
      FROM peminjaman p
      JOIN users u ON p.id_user = u.id_user
      JOIN alat a ON p.id_alat = a.id_alat
@@ -50,13 +54,14 @@ $trx = $stmt->fetch();
 
 if (!$trx) {
     setFlash('error', 'Data transaksi tidak ditemukan.');
-    redirect('admin/peminjaman.php');
+    redirect($circulationPath);
 }
 
 $isReturned = !empty($trx['id_pengembalian']);
+$trx['denda'] = (float) ($trx['denda_hasil'] ?? 0);
 $kodeTrx    = kodeTransaksi((int) $trx['id_peminjaman']);
 $barcodeVal = $trx['barcode'] ?: $trx['kode_alat'];
-$backUrl    = $isReturned ? url('admin/pengembalian.php') : url('admin/peminjaman.php');
+$backUrl    = $isReturned ? url($returnPath) : url($circulationPath);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -64,6 +69,8 @@ $backUrl    = $isReturned ? url('admin/pengembalian.php') : url('admin/peminjama
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Struk <?= e($kodeTrx) ?> - <?= e(APP_NAME) ?></title>
+    <link rel="icon" type="image/jpeg" href="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>">
+    <link rel="shortcut icon" type="image/jpeg" href="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -139,11 +146,11 @@ $backUrl    = $isReturned ? url('admin/pengembalian.php') : url('admin/peminjama
             <!-- Kop Lab -->
             <div class="flex flex-wrap items-start justify-between gap-4 pb-5">
                 <div>
-                    <div class="flex items-center gap-2">
-                        <span class="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white font-bold text-xs">RPL</span>
+                    <div class="flex items-center gap-3">
+                        <img src="<?= e(url('assets/img/logo-smk-pgri2.jpg')) ?>" alt="Logo SMK PGRI 2 Ponorogo" class="h-12 w-12 shrink-0 rounded-lg bg-white p-0.5 object-contain">
                         <div>
-                            <h1 class="text-lg font-extrabold tracking-tight text-slate-900 uppercase">Laboratorium XII RPL · <?= e(INSTITUTION_NAME) ?></h1>
-                            <p class="text-xs text-slate-500">Sistem Inventaris &amp; Peminjaman Alat (RPL-INV)</p>
+                            <h1 class="text-lg font-extrabold tracking-tight text-slate-900"><?= e(APP_NAME) ?></h1>
+                            <p class="text-xs text-slate-500"><?= e(INSTITUTION_NAME) ?> · Identitas <?= e(APP_IDENTITY_CODE) ?></p>
                         </div>
                     </div>
                 </div>
@@ -183,8 +190,8 @@ $backUrl    = $isReturned ? url('admin/pengembalian.php') : url('admin/peminjama
             </div>
 
             <!-- Detail Alat -->
-            <div class="mt-4 rounded-xl border border-slate-200 overflow-hidden">
-                <table class="w-full text-sm text-left">
+            <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200">
+                <table class="min-w-[34rem] w-full text-sm text-left">
                     <thead class="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
                         <tr>
                             <th class="px-4 py-2.5 font-semibold">Alat & Kode</th>

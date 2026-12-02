@@ -43,8 +43,13 @@ function getDB(): PDO
         return $pdo;
     } catch (PDOException $e) {
         http_response_code(500);
+        $faviconUrl = function_exists('url') ? url('assets/img/logo-smk-pgri2.jpg') : '/assets/img/logo-smk-pgri2.jpg';
         die(
-            '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Koneksi Database Gagal</title>'
+            '<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><link rel="icon" type="image/jpeg" href="'
+            . htmlspecialchars($faviconUrl, ENT_QUOTES, 'UTF-8')
+            . '"><link rel="shortcut icon" type="image/jpeg" href="'
+            . htmlspecialchars($faviconUrl, ENT_QUOTES, 'UTF-8')
+            . '"><title>Koneksi Database Gagal · Peminjaman Alat STERIDA</title>'
             . '<style>body{font-family:system-ui,sans-serif;background:#f8fafc;color:#0f172a;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;}'
             . '.box{max-width:560px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;box-shadow:0 10px 30px rgba(15,23,42,.08);}'
             . 'h1{margin:0 0 8px;font-size:20px;color:#b91c1c;}p{margin:0 0 12px;line-height:1.6;color:#475569;font-size:14px;}'

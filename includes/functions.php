@@ -142,6 +142,16 @@ function statusBadge(string $status): string
             'dot'  => 'bg-emerald-500',
             'text' => 'Dikembalikan',
         ],
+        'menunggu_pengembalian' => [
+            'bg'   => 'bg-amber-50 text-amber-700 ring-amber-600/20',
+            'dot'  => 'bg-amber-500',
+            'text' => 'Menunggu Persetujuan Kembali',
+        ],
+        'pengembalian_ditolak' => [
+            'bg'   => 'bg-rose-50 text-rose-700 ring-rose-600/20',
+            'dot'  => 'bg-rose-500',
+            'text' => 'Pengembalian Ditolak · Tetap Dipinjam',
+        ],
         'aktif' => [
             'bg'   => 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
             'dot'  => 'bg-emerald-500',
@@ -223,11 +233,29 @@ function catatLog(PDO $pdo, ?int $idUser, string $aktivitas, string $keterangan)
 }
 
 /**
+ * Mendeteksi error MySQL/MariaDB saat function atau procedure belum terpasang.
+ */
+function isMissingDatabaseRoutine(PDOException $e, string $routineName): bool
+{
+    return (int) ($e->errorInfo[1] ?? 0) === 1305
+        && stripos($e->getMessage(), $routineName) !== false;
+}
+
+/**
  * Mengambil pesan error yang bersih dari PDOException (termasuk SIGNAL SQLSTATE 45000).
  */
 function extractSqlErrorMessage(PDOException $e): string
 {
     $msg = $e->getMessage();
+    if ((int) ($e->errorInfo[1] ?? 0) === 1305
+        && preg_match('/(FUNCTION|PROCEDURE|TRIGGER)\s+([^\s]+)\s+does not exist/i', $msg, $matches)
+    ) {
+        $routineName = $matches[2];
+        $setupInstruction = stripos($routineName, 'fn_hitung_denda') !== false
+            ? 'Jalankan db/install_fn_hitung_denda.sql pada database db_peminjaman_alat.'
+            : 'Pasang routine yang diperlukan dari db/db_peminjaman_alat.sql pada database db_peminjaman_alat.';
+        return "Database belum memiliki {$matches[1]} {$routineName}. {$setupInstruction}";
+    }
     if (preg_match('/1644\s+(.+)$/', $msg, $matches)) {
         return trim($matches[1]);
     }
@@ -281,6 +309,11 @@ function extractAssetScanCode(string $raw): string
                 return trim((string) $params['code']);
             }
         }
+    }
+
+    // Ekstrak KODE_UNIT jika input berformat "<KODE_ALAT> - <KODE_UNIT>" (mis. "ALT-009 - KBD-0001")
+    if (preg_match('/^[A-Z0-9-]+\s+-\s+([A-Z0-9]+-\d+)$/i', $trimmed, $m)) {
+        return strtoupper($m[1]);
     }
 
     return $trimmed;

@@ -8,7 +8,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/functions.php';
 
 /**
- * Mengalokasikan nomor urut kode aset secara monotonik (tidak pernah dipakai ulang meski unit dihapus).
+ * Mengalokasikan nomor kode aset berikutnya dari unit yang pernah tersimpan untuk prefix.
  * Juga memastikan hasil kode tidak bentrok dengan alat_unit.kode_aset maupun alat.barcode (uq_alat_barcode).
  * Harus dipanggil di dalam transaksi database aktif.
  *
@@ -45,7 +45,7 @@ function allocateAssetCodes(PDO $pdo, string $prefix, int $count, int $digits = 
     $cekUnitStmt = $pdo->prepare('SELECT 1 FROM alat_unit WHERE kode_aset = ? LIMIT 1');
     $cekBarStmt  = $pdo->prepare('SELECT 1 FROM alat WHERE barcode = ? OR kode_alat = ? LIMIT 1');
 
-    $cursor = max($lastNum, $maxExisting);
+    $cursor = $maxExisting > 0 ? max($lastNum, $maxExisting) : 0;
     $codes  = [];
 
     while (count($codes) < $count) {
@@ -93,17 +93,103 @@ function getNextCounterNumber(PDO $pdo, string $prefix): int
     $maxStmt->execute([$prefix]);
     $maxExisting = (int) $maxStmt->fetchColumn();
 
-    return max($lastCounter, $maxExisting) + 1;
+    return ($maxExisting > 0 ? max($lastCounter, $maxExisting) : 0) + 1;
 }
 
 /**
- * Mengambil peta nomor berikutnya untuk seluruh prefix standar & yang ada di aset_counter.
+ * Mengambil peta prefix aktif dari tabel master `aset_prefix` (fallback ke ASSET_CATEGORY_PREFIXES bila tabel belum ada).
+ *
+ * @return array<string, string>
+ */
+function fetchActivePrefixMap(PDO $pdo): array
+{
+    try {
+        $rows = $pdo->query(
+            "SELECT prefix, nama_jenis
+             FROM aset_prefix
+             WHERE status = 'aktif'
+             ORDER BY prefix ASC"
+        )->fetchAll();
+
+        if (!empty($rows)) {
+            $map = [];
+            foreach ($rows as $row) {
+                $map[(string) $row['prefix']] = (string) $row['nama_jenis'];
+            }
+            return $map;
+        }
+    } catch (PDOException) {
+        // Fallback aman jika tabel aset_prefix belum dimigrasikan
+    }
+
+    return ASSET_CATEGORY_PREFIXES;
+}
+
+/**
+ * Mengambil seluruh data master prefix beserta jumlah pemakaian pada alat, kategori, dan unit fisik.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function fetchPrefixMasterList(PDO $pdo): array
+{
+    $rows = $pdo->query(
+        'SELECT p.*,
+                (SELECT COUNT(*) FROM alat a WHERE UPPER(COALESCE(a.kode_aset_prefix, "")) = p.prefix) AS alat_count,
+                (SELECT COUNT(*) FROM kategori k WHERE UPPER(COALESCE(k.kode_kategori, "")) = p.prefix) AS kategori_count,
+                (SELECT COUNT(*) FROM alat_unit u WHERE u.kode_aset LIKE CONCAT(p.prefix, "-%")) AS unit_count
+         FROM aset_prefix p
+         ORDER BY (p.status = "aktif") DESC, p.prefix ASC'
+    )->fetchAll();
+
+    foreach ($rows as &$row) {
+        $row['alat_count']     = (int) $row['alat_count'];
+        $row['kategori_count'] = (int) $row['kategori_count'];
+        $row['unit_count']     = (int) $row['unit_count'];
+        $row['total_usage']    = $row['alat_count'] + $row['kategori_count'] + $row['unit_count'];
+        $row['next_number']    = getNextCounterNumber($pdo, (string) $row['prefix']);
+    }
+    unset($row);
+
+    return $rows;
+}
+
+/**
+ * Mengembalikan jumlah pemakaian sebuah kode prefix di tabel alat, kategori, dan alat_unit.
+ *
+ * @return array{alat:int, kategori:int, unit:int, total:int}
+ */
+function getPrefixUsageCounts(PDO $pdo, string $prefix): array
+{
+    $prefix = strtoupper(trim($prefix));
+
+    $stmtAlat = $pdo->prepare('SELECT COUNT(*) FROM alat WHERE UPPER(COALESCE(kode_aset_prefix, "")) = ?');
+    $stmtAlat->execute([$prefix]);
+    $alatCnt = (int) $stmtAlat->fetchColumn();
+
+    $stmtKat = $pdo->prepare('SELECT COUNT(*) FROM kategori WHERE UPPER(COALESCE(kode_kategori, "")) = ?');
+    $stmtKat->execute([$prefix]);
+    $katCnt = (int) $stmtKat->fetchColumn();
+
+    $stmtUnit = $pdo->prepare("SELECT COUNT(*) FROM alat_unit WHERE kode_aset LIKE CONCAT(?, '-%')");
+    $stmtUnit->execute([$prefix]);
+    $unitCnt = (int) $stmtUnit->fetchColumn();
+
+    return [
+        'alat'     => $alatCnt,
+        'kategori' => $katCnt,
+        'unit'     => $unitCnt,
+        'total'    => $alatCnt + $katCnt + $unitCnt,
+    ];
+}
+
+/**
+ * Mengambil peta nomor berikutnya untuk seluruh prefix aktif & yang ada di aset_counter.
  *
  * @return array<string, int>
  */
 function fetchNextNumbersByPrefix(PDO $pdo): array
 {
-    $prefixes   = array_keys(ASSET_CATEGORY_PREFIXES);
+    $prefixes   = array_keys(fetchActivePrefixMap($pdo));
     $dbPrefixes = $pdo->query('SELECT prefix FROM aset_counter')->fetchAll(PDO::FETCH_COLUMN);
     $all        = array_unique(array_merge($prefixes, $dbPrefixes));
 
